@@ -1803,10 +1803,13 @@ nonisolated final class RealtimeAudioEngine: @unchecked Sendable {
     private var monoFormat: AVAudioFormat?
     private var isRunning = false
     private var queuedBuffers = 0
-    private var tapCount = 0
-    private var framesOut = 0
-    private var peakLevel: CGFloat = 0
-    private var peakOut: CGFloat = 0
+    private struct MicrophoneStats {
+        var tapCount = 0
+        var framesOut = 0
+        var peakLevel: CGFloat = 0
+        var peakOut: CGFloat = 0
+    }
+    private let stats = OSAllocatedUnfairLock(initialState: MicrophoneStats())
     /// The input device to use (CoreAudio UID; nil = the Mac's default), and the one the running
     /// graph was set up with: a change rebuilds the graph at the next `start()`.
     private var preferredMicrophoneUID: String?
@@ -1840,7 +1843,8 @@ nonisolated final class RealtimeAudioEngine: @unchecked Sendable {
     func debugSummary() async -> String {
         await withCheckedContinuation { continuation in
             queue.async {
-                continuation.resume(returning: "taps \(self.tapCount), frames out \(self.framesOut), peak in \(String(format: "%.3f", self.peakLevel)) out \(String(format: "%.3f", self.peakOut)), engine running \(self.engine.isRunning)")
+                let s = self.stats.withLock { $0 }
+                continuation.resume(returning: "taps \(s.tapCount), frames out \(s.framesOut), peak in \(String(format: "%.3f", s.peakLevel)) out \(String(format: "%.3f", s.peakOut)), engine running \(self.engine.isRunning)")
             }
         }
     }
@@ -2066,7 +2070,7 @@ nonisolated final class RealtimeAudioEngine: @unchecked Sendable {
     ///
     /// Not `private` so that test can drive it directly from a background thread.
     func handleMicrophoneBuffer(_ buffer: AVAudioPCMBuffer) {
-        queue.async { self.tapCount += 1 }
+        stats.withLock { $0.tapCount += 1 }
         guard let capture = microphoneCapture.withLock({ $0 }) else { return }
         let converter = capture.converter
         let monoFormat = capture.monoFormat
@@ -2102,7 +2106,11 @@ nonisolated final class RealtimeAudioEngine: @unchecked Sendable {
         var outPeak: Int16 = 0
         for index in 0..<frameCount { outPeak = max(outPeak, abs(channel[0][index])) }
         let outLevel = CGFloat(outPeak) / 32768
-        queue.async { self.framesOut += frameCount; self.peakLevel = max(self.peakLevel, level); self.peakOut = max(self.peakOut, outLevel) }
+        stats.withLock {
+            $0.framesOut += frameCount
+            $0.peakLevel = max($0.peakLevel, level)
+            $0.peakOut = max($0.peakOut, outLevel)
+        }
         onMicrophoneFrame(data, level)
     }
 

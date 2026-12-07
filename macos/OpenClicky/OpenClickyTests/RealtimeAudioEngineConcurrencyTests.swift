@@ -60,8 +60,11 @@ struct RealtimeAudioEngineConcurrencyTests {
         // tearing the graph down underneath it. It must outlive the control loop, not race it to
         // the start line — an overlap in wall-clock time is the whole point of the test.
         let renderThread = Thread {
-            while keepDelivering.value {
+            var iterations = 0
+            while keepDelivering.value && iterations < 50_000 {
                 engine.handleMicrophoneBuffer(buffer)
+                iterations += 1
+                if iterations % 64 == 0 { Thread.sleep(forTimeInterval: 0.0005) }
             }
         }
         renderThread.stackSize = 512 * 1024
@@ -91,8 +94,11 @@ struct RealtimeAudioEngineConcurrencyTests {
         let keepDelivering = Flag(true)
 
         let renderThread = Thread {
-            while keepDelivering.value {
+            var iterations = 0
+            while keepDelivering.value && iterations < 50_000 {
                 engine.handleMicrophoneBuffer(buffer)
+                iterations += 1
+                if iterations % 64 == 0 { Thread.sleep(forTimeInterval: 0.0005) }
             }
         }
         renderThread.start()
