@@ -18,6 +18,8 @@ enum DictationEngineChoice: String, CaseIterable, Identifiable {
     case offline
     /// NVIDIA's Parakeet through sherpa-onnx, downloaded once. Nothing leaves the Mac.
     case parakeet
+    /// Alibaba's SenseVoice through sherpa-onnx, downloaded once when chosen. Nothing leaves the Mac.
+    case senseVoice = "sensevoice"
     /// Sarvam's Saaras, with the user's own key (`sarvamKey` in shell.json).
     case sarvam
     /// The OpenClicky backend (an account or the user's own OpenAI key).
@@ -31,6 +33,7 @@ enum DictationEngineChoice: String, CaseIterable, Identifiable {
         switch self {
         case .offline: return "on this Mac"
         case .parakeet: return "Parakeet"
+        case .senseVoice: return "SenseVoice"
         case .sarvam: return "Sarvam"
         case .openclicky: return "OpenClicky"
         case .assemblyai: return "AssemblyAI"
@@ -43,7 +46,7 @@ enum DictationEngineChoice: String, CaseIterable, Identifiable {
     /// failed has no key, credits or network to wait for), the "private · offline" tag.
     var isOnDevice: Bool {
         switch self {
-        case .offline, .parakeet: return true
+        case .offline, .parakeet, .senseVoice: return true
         case .sarvam, .openclicky, .assemblyai: return false
         }
     }
@@ -57,7 +60,7 @@ extension DictationEngineChoice {
     /// Who hears the voice, lower case, for the island ("this mac", "sarvam").
     var listenerName: String {
         switch self {
-        case .offline, .parakeet: return "this mac"
+        case .offline, .parakeet, .senseVoice: return "this mac"
         case .sarvam: return "sarvam"
         case .openclicky: return "openai"
         case .assemblyai: return "assemblyai"
@@ -69,6 +72,7 @@ extension DictationEngineChoice {
         switch self {
         case .offline: return "This Mac"
         case .parakeet: return "Parakeet, on this Mac"
+        case .senseVoice: return "SenseVoice, on this Mac"
         case .sarvam: return "Sarvam"
         case .openclicky: return "OpenAI, via OpenClicky"
         case .assemblyai: return "AssemblyAI, via OpenClicky"
@@ -80,14 +84,14 @@ extension DictationEngineChoice {
         switch self {
         case .offline: return "On this Mac"
         case .sarvam: return "Sarvam hears you"
-        case .parakeet, .openclicky, .assemblyai: return settingsTitle
+        case .parakeet, .senseVoice, .openclicky, .assemblyai: return settingsTitle
         }
     }
 
     /// The tag beside the engine's name in Settings: where the audio goes.
     var audioDestinationTag: String {
         switch self {
-        case .offline, .parakeet: return "Private · offline"
+        case .offline, .parakeet, .senseVoice: return "Private · offline"
         case .sarvam: return "Audio goes to Sarvam"
         case .openclicky: return "Audio goes to OpenAI"
         case .assemblyai: return "Audio goes to AssemblyAI"
@@ -97,7 +101,7 @@ extension DictationEngineChoice {
     /// Where a take's audio goes, as one sentence for the Your words page.
     var audioDestinationSentence: String {
         switch self {
-        case .offline, .parakeet: return "Your voice stays on this Mac."
+        case .offline, .parakeet, .senseVoice: return "Your voice stays on this Mac."
         case .sarvam: return "Audio goes to Sarvam with your key."
         case .openclicky: return "Audio goes to OpenAI through the OpenClicky backend."
         case .assemblyai: return "Audio goes to AssemblyAI through the OpenClicky backend."
@@ -111,6 +115,7 @@ extension DictationEngineChoice {
         case .parakeet: return ParakeetDictation.isRecommendedForThisMac
             ? "Far more accurate than Apple’s recogniser on this Mac, and offline too. English and 24 European languages. A \(ParakeetDictation.downloadSizeText) download."
             : "NVIDIA’s open model, offline. English and 24 European languages. A \(ParakeetDictation.downloadSizeText) download."
+        case .senseVoice: return "Alibaba’s open model, offline. Chinese, English, Japanese, Korean and Cantonese. A \(SenseVoiceDictation.downloadSizeText) download."
         case .sarvam: return "Saaras hears eleven Indian languages. Billed by Sarvam to your key."
         case .openclicky: return "Needs an OpenClicky account or your own OpenAI key."
         case .assemblyai: return "Words appear as you speak. Needs the OpenClicky backend."
@@ -122,6 +127,7 @@ extension DictationEngineChoice {
         switch self {
         case .offline: return ""
         case .parakeet: return "Not downloaded"
+        case .senseVoice: return "Not downloaded"
         case .sarvam: return "Needs a key"
         case .openclicky: return "Needs account"
         case .assemblyai: return "Needs backend"
@@ -135,6 +141,7 @@ extension DictationEngineChoice {
         switch self {
         case .offline: return common + onDeviceKeywords + ["apple"]
         case .parakeet: return common + onDeviceKeywords + ["parakeet", "nvidia", "download", "model"]
+        case .senseVoice: return common + onDeviceKeywords + ["sensevoice", "sense voice", "alibaba", "download", "model", "chinese", "japanese", "korean", "cantonese"]
         case .sarvam: return common + ["sarvam", "saaras", "key", "api key", "indian", "hindi"]
         case .openclicky: return common + onDeviceKeywords + ["openai", "openclicky", "account", "backend"]
         case .assemblyai: return common + onDeviceKeywords + ["assemblyai", "streaming", "backend"]
@@ -204,6 +211,10 @@ struct DictationLanguage: Identifiable, Equatable {
         DictationLanguage(code: "en-US", name: "English (US)", nativeName: "English (US)"),
         DictationLanguage(code: "en-GB", name: "English (UK)", nativeName: "English (UK)"),
         DictationLanguage(code: "zh-CN", name: "Chinese", nativeName: "中文"),
+        // SenseVoice hears these too; the online engines may or may not.
+        DictationLanguage(code: "ja-JP", name: "Japanese", nativeName: "日本語"),
+        DictationLanguage(code: "ko-KR", name: "Korean", nativeName: "한국어"),
+        DictationLanguage(code: "yue-HK", name: "Cantonese", nativeName: "粵語"),
         DictationLanguage(code: "es-ES", name: "Spanish", nativeName: "Español"),
         DictationLanguage(code: "fr-FR", name: "French", nativeName: "Français"),
         DictationLanguage(code: "de-DE", name: "German", nativeName: "Deutsch"),

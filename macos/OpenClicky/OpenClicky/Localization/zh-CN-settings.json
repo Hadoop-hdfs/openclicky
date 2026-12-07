@@ -635,6 +635,7 @@
   "needs your own key": "需要你自己的密钥",
   "needs its {0} download": "需要先下载 {0} 模型",
   "parakeet doesn't hear this language; pick auto-detect or a european language": "Parakeet 不支持此语言；请选择自动检测或一种欧洲语言",
+  "sensevoice doesn't hear this language; pick auto-detect or chinese, japanese, korean or cantonese": "SenseVoice 不支持此语言；请选择自动检测，或中文、日语、韩语、粤语",
   "needs your sarvam key": "需要你的 Sarvam 密钥",
   "apple intelligence on this mac, one of your own keys (settings → account), or an openclicky account": "本机上的 Apple 智能、你自己的密钥（设置 → 密钥与账户）或 OpenClicky 账户",
   "{0}.": "{0}。"

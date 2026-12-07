@@ -1036,7 +1036,7 @@ struct DictationTakeControllerTests {
     /// A failed take's audio is kept for a retry only when a network engine heard it (the rule in
     /// TakeAudioStore's header): an engine on this Mac has no key, credits or network to wait for.
     @Test @MainActor func onlyANetworkEnginesFailedTakeKeepsItsAudio() async throws {
-        for engine in [DictationEngineChoice.offline, .parakeet, .sarvam] {
+        for engine in [DictationEngineChoice.offline, .parakeet, .senseVoice, .sarvam] {
             let h = try Harness()
             h.settings.engine = engine
             await h.settle()

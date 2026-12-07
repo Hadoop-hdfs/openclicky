@@ -110,6 +110,7 @@ private struct VoiceProviderOption: View {
     @ObservedObject private var shellSettingsRevision = ShellSettingsRevision.shared
     @Environment(\.settingsSearchQuery) private var searchQuery
     @ObservedObject private var parakeet = ParakeetDictation.shared
+    @ObservedObject private var senseVoice = SenseVoiceDictation.shared
 
     private var isSelected: Bool { settings.engine == choice }
 
@@ -121,6 +122,7 @@ private struct VoiceProviderOption: View {
             Button(action: {
                 settings.engine = choice
                 if choice == .parakeet { ParakeetDictation.shared.download() }
+                if choice == .senseVoice { SenseVoiceDictation.shared.download() }
             }) {
                 HStack(alignment: .top, spacing: 10) {
                     SettingsRadioDot(isSelected: isSelected).padding(.top, 1)
@@ -149,6 +151,8 @@ private struct VoiceProviderOption: View {
 
             if choice == .parakeet, isSelected || parakeet.state.isBusy || parakeet.state == .installed {
                 ParakeetDownloadRow().padding(.leading, 24)
+            } else if choice == .senseVoice, isSelected || senseVoice.state.isBusy || senseVoice.state == .installed {
+                SenseVoiceDownloadRow().padding(.leading, 24)
             } else if isSelected, let unavailableReason {
                 HStack(spacing: 8) {
                     Text(unavailableReason).font(SettingsLook.caption).foregroundStyle(SettingsLook.danger)
@@ -186,6 +190,38 @@ private struct ParakeetDownloadRow: View {
             case .installed:
                 caption(L.t("Downloaded. It loads while you speak, so takes start straight away."))
                 Button(L.t("Remove")) { parakeet.remove() }.controlSize(.small)
+            }
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text).font(SettingsLook.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// SenseVoice's model under its option: download (progress, cancel, retry), or remove it.
+private struct SenseVoiceDownloadRow: View {
+    @ObservedObject private var senseVoice = SenseVoiceDictation.shared
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch senseVoice.state {
+            case .notInstalled:
+                caption(L.t("Not downloaded yet. Takes stay with Apple’s recogniser until it is."))
+                Button(L.f("Download {0}", SenseVoiceDictation.downloadSizeText)) { senseVoice.download() }.controlSize(.small)
+            case .downloading(let fraction):
+                caption(L.f("Downloading, {0}%. Takes stay with Apple’s recogniser until it’s ready.", Int((fraction * 100).rounded())))
+                ProgressView(value: fraction).frame(width: 100)
+                Button(L.t("Cancel")) { senseVoice.cancelDownload() }.controlSize(.small)
+            case .unpacking:
+                caption(L.t("Unpacking. Almost there."))
+                ProgressView().controlSize(.small)
+            case .failed(let message):
+                Text(message).font(SettingsLook.caption).foregroundStyle(SettingsLook.danger)
+                Button(L.t("Try Again")) { senseVoice.download() }.controlSize(.small)
+            case .installed:
+                caption(L.t("Downloaded. It loads while you speak, so takes start straight away."))
+                Button(L.t("Remove")) { senseVoice.remove() }.controlSize(.small)
             }
         }
     }

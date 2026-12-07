@@ -40,7 +40,7 @@ struct DictationPipelineTests {
 
     @Test func onlyTheOfflineEnginesKeepTheVoiceOnThisMac() {
         let onDeviceEngines = DictationEngineChoice.allCases.filter(\.isOnDevice)
-        #expect(Set(onDeviceEngines) == [.offline, .parakeet])
+        #expect(Set(onDeviceEngines) == [.offline, .parakeet, .senseVoice])
         for engine in DictationEngineChoice.allCases {
             #expect((engine.audioDestinationTag == "Private · offline") == engine.isOnDevice)
         }

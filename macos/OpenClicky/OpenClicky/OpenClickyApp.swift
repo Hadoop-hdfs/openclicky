@@ -12,7 +12,7 @@ import ServiceManagement
 import SwiftUI
 import Sparkle
 
-/// The entry point. The Kokoro and Parakeet helpers (the same binary, started by the app with a flag) branch
+/// The entry point. The Kokoro, Parakeet and SenseVoice helpers (the same binary, started by the app with a flag) branch
 /// off here, before SwiftUI creates the app delegate and with it the island, the menu bar item and
 /// the shortcut tap.
 @main
@@ -20,6 +20,7 @@ enum OpenClickyMain {
     static func main() {
         if CommandLine.arguments.contains(KokoroHelper.flag) { KokoroHelper.run() }
         if CommandLine.arguments.contains(ParakeetHelper.flag) { ParakeetHelper.run() }
+        if CommandLine.arguments.contains(SenseVoiceHelper.flag) { SenseVoiceHelper.run() }
         // The window's words are in the language Settings → Clicky → Screen language picked. Not
         // under XCTest: the tests assert the English copy, and the launch would translate it.
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {

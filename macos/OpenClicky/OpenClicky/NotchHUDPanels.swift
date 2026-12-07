@@ -258,6 +258,8 @@ enum NotchVoiceDestination {
         case .parakeet:
             // Downloaded but pinned to a language it doesn't hear: downloading again would not help.
             return reason == DictationEngineResolver.parakeetLanguageNotHeardReason ? L.t("pick a language parakeet hears ›") : L.t("download parakeet ›")
+        case .senseVoice:
+            return reason == DictationEngineResolver.senseVoiceLanguageNotHeardReason ? L.t("pick a language sensevoice hears ›") : L.t("download sensevoice ›")
         case .offline, .openclicky, .assemblyai:
             return L.t("set up backend ›")
         }
@@ -290,7 +292,8 @@ enum NotchVoiceDestination {
     /// (Settings → Dictation) or, for Parakeet, a language it hears.
     static func setupDestination(for engine: DictationEngineChoice, unavailableReason: String?) -> SetupDestination {
         guard let unavailableReason else { return .dictationSettings }
-        if unavailableReason == DictationEngineResolver.parakeetLanguageNotHeardReason { return .languageSettings }
+        if unavailableReason == DictationEngineResolver.parakeetLanguageNotHeardReason
+            || unavailableReason == DictationEngineResolver.senseVoiceLanguageNotHeardReason { return .languageSettings }
         if engine.isOnDevice { return .dictationSettings }
         // A missing key is added on Keys & Plans; a missing sign-in on Account.
         if engine == .sarvam || unavailableReason == DictationEngineResolver.needsOwnKeyReason || unavailableReason == "needs your own key" { return .keySettings }

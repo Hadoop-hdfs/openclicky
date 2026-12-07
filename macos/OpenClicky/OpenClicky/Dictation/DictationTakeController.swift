@@ -26,6 +26,8 @@ enum DictationEngineResolver {
             return AppleSpeechTranscriptionProvider(preferredLocale: settings.language.bareCode == nil ? nil : Locale(identifier: settings.language.code))
         case .parakeet:
             return ParakeetTranscriptionProvider()
+        case .senseVoice:
+            return SenseVoiceTranscriptionProvider()
         case .sarvam:
             return SarvamTranscriptionProvider(language: { settings.language })
         case .openclicky:
@@ -47,12 +49,15 @@ enum DictationEngineResolver {
     /// free account's grant covers.
     static func unavailableReason(for choice: DictationEngineChoice, kind: AccountKind, isConfigured: Bool, signedIn: Bool, sarvamKey: String?,
                                   parakeetInstalled: Bool = ParakeetDictation.isInstalled,
+                                  senseVoiceInstalled: Bool = SenseVoiceDictation.isInstalled,
                                   bareLanguageCode: String? = DictationSettings.storedLanguage().bareCode) -> String? {
         switch choice {
         case .offline:
             return nil
         case .parakeet:
             return parakeetUnavailableReason(isInstalled: parakeetInstalled, bareLanguageCode: bareLanguageCode)
+        case .senseVoice:
+            return senseVoiceUnavailableReason(isInstalled: senseVoiceInstalled, bareLanguageCode: bareLanguageCode)
         case .sarvam:
             return sarvamUnavailableReason(sarvamKey: sarvamKey)
         case .openclicky, .assemblyai:
@@ -75,6 +80,17 @@ enum DictationEngineResolver {
     /// Installed but pinned to a language Parakeet does not hear: the island says this, not "download".
     static var parakeetLanguageNotHeardReason: String {
         L.t("parakeet doesn't hear this language; pick auto-detect or a european language")
+    }
+
+    /// SenseVoice's half of `unavailableReason`; its provider reads the same function.
+    static func senseVoiceUnavailableReason(isInstalled: Bool, bareLanguageCode: String?) -> String? {
+        if !SenseVoiceDictation.hears(bareLanguageCode: bareLanguageCode) { return senseVoiceLanguageNotHeardReason }
+        return isInstalled ? nil : L.f("needs its {0} download", SenseVoiceDictation.downloadSizeText)
+    }
+
+    /// Installed but pinned to a language SenseVoice does not hear: the island says this, not "download".
+    static var senseVoiceLanguageNotHeardReason: String {
+        L.t("sensevoice doesn't hear this language; pick auto-detect or chinese, japanese, korean or cantonese")
     }
 
     /// Sarvam's half of `unavailableReason`; its provider reads the same function.
