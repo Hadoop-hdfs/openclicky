@@ -40,12 +40,23 @@ final class CompanionManager: ObservableObject {
             if voiceState == .idle && guidedStepWatcher == nil && guideStepUnderWay != nil {
                 guideStepUnderWay = nil
             }
+            syncIslandInputs()
+            // The meter only moves while someone talks; a level left over from a finished turn
+            // would otherwise sit under the next waveform. Resetting zero is a no-op.
+            if voiceState != .listening { islandInputs.audioLevelBus.reset() }
         }
     }
-    @Published private(set) var lastTranscript: String?
+    @Published private(set) var lastTranscript: String? {
+        didSet { syncIslandInputs() }
+    }
     /// Who is answering the question being spoken ("Claude Code", "free credits"), for the island.
-    @Published private(set) var answeringSourceName: String?
-    @Published private(set) var currentAudioPowerLevel: CGFloat = 0
+    @Published private(set) var answeringSourceName: String? {
+        didSet { syncIslandInputs() }
+    }
+    /// The pointer's waveform level, mirrored from `islandInputs.audioLevelBus` for the callers
+    /// that still read it as a plain value. Deliberately not `@Published`: a 21-47 Hz meter must
+    /// not invalidate the island shell, so waveform views observe the bus instead.
+    private(set) var currentAudioPowerLevel: CGFloat = 0
     @Published private(set) var hasAccessibilityPermission = false
     @Published private(set) var hasScreenRecordingPermission = false
     @Published private(set) var hasMicrophonePermission = false
@@ -73,7 +84,13 @@ final class CompanionManager: ObservableObject {
     @Published var isCursorCaptionVisible: Bool = false
     /// A drawing was asked for and its first line has not been heard yet: the pointer shows a
     /// pencil sketching instead of the thinking dots (CursorSketchingView).
-    @Published var isPreparingDrawing: Bool = false
+    @Published var isPreparingDrawing: Bool = false {
+        didSet { syncIslandInputs() }
+    }
+
+    /// The island's own observable state: the low-frequency surface `NotchHUDView` reads, kept in
+    /// step by `syncIslandInputs()` so the shell never observes this manager's 40+ publishers.
+    let islandInputs = IslandInputs()
 
     let buddyDictationManager = BuddyDictationManager()
     let globalPushToTalkShortcutMonitor = GlobalPushToTalkShortcutMonitor()
@@ -88,7 +105,9 @@ final class CompanionManager: ObservableObject {
     private var lastAgentThreadId: String?
 
     /// Latest milestone from a running agent turn ("ran: …", "started thread …"), shown in the panel.
-    @Published private(set) var agentActivityText: String?
+    @Published private(set) var agentActivityText: String? {
+        didSet { syncIslandInputs() }
+    }
 
     /// Files the last agent turn created or changed.
     @Published private(set) var lastAgentArtifacts: [String] = []
@@ -124,7 +143,9 @@ final class CompanionManager: ObservableObject {
     @Published var isAlwaysListening: Bool = {
         UserDefaults.standard.removeObject(forKey: "isOpenClickyAlwaysListening")
         return false
-    }()
+    }() {
+        didSet { syncIslandInputs() }
+    }
     /// Hands-free on the standard lane (no realtime key): StandardHandsFree.swift.
     let standardHandsFreeListener = StandardHandsFreeListener()
     var isStandardHandsFreeOn = false
@@ -170,7 +191,10 @@ final class CompanionManager: ObservableObject {
     /// The UI tour shows the busy strip without talking.
     func debugSetVoiceState(_ state: CompanionVoiceState) { voiceState = state }
     /// `BuddySmoke` plays the pointer's states without a microphone or a question.
-    func debugSetAudioPowerLevel(_ level: CGFloat) { currentAudioPowerLevel = level }
+    func debugSetAudioPowerLevel(_ level: CGFloat) {
+        currentAudioPowerLevel = level
+        islandInputs.audioLevelBus.publish(level)
+    }
     func debugShowPointerOverlay() { if !isOverlayVisible { showOverlayOnAllScreens() } }
     #endif
 
@@ -356,7 +380,7 @@ final class CompanionManager: ObservableObject {
         }
         realtimeLevelCancellable = realtimeVoiceClient.$inputLevel.sink { [weak self] level in
             guard let self, self.usesRealtimeVoice, self.voiceState == .listening else { return }
-            self.currentAudioPowerLevel = level
+            self.islandInputs.audioLevelBus.publish(level)
         }
     }
 
@@ -775,7 +799,9 @@ final class CompanionManager: ObservableObject {
     /// Persisted to UserDefaults so the choice survives app restarts.
     @Published var isClickyCursorEnabled: Bool = UserDefaults.standard.object(forKey: "isClickyCursorEnabled") == nil
         ? true
-        : UserDefaults.standard.bool(forKey: "isClickyCursorEnabled")
+        : UserDefaults.standard.bool(forKey: "isClickyCursorEnabled") {
+            didSet { syncIslandInputs() }
+        }
 
     func setClickyCursorEnabled(_ enabled: Bool) {
         isClickyCursorEnabled = enabled
@@ -883,7 +909,9 @@ final class CompanionManager: ObservableObject {
         print("🔑 OpenClicky start, accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), screenContent: \(hasScreenContentPermission), onboarded: \(hasCompletedOnboarding)")
         startPermissionPolling()
         bindVoiceStateObservation()
-        bindAudioPowerLevel()
+        syncIslandInputs()
+        bindAudioLevelBus()
+        buddyDictationManager.attachAudioLevelBus(islandInputs.audioLevelBus)
         bindShortcutTransitions()
         bindAskDictationOutcome()
         applyHearingForAccount()
@@ -1190,11 +1218,36 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func bindAudioPowerLevel() {
-        audioPowerCancellable = buddyDictationManager.$currentAudioPowerLevel
+    /// The island's low-frequency snapshot. Every island-relevant setter calls this; `IslandInputs`
+    /// drops the values that did not change, so an unchanged snapshot invalidates no view.
+    private func syncIslandInputs() {
+        islandInputs.update(
+            voiceState: voiceState,
+            agentActivityText: agentActivityText,
+            isAskInFlight: isAskInFlight,
+            answeringSourceName: answeringSourceName,
+            isClickyCursorEnabled: isClickyCursorEnabled,
+            isPreparingDrawing: isPreparingDrawing
+        )
+        islandInputs.updateStatus(
+            lastTranscript: lastTranscript,
+            isDictatingToFrontApp: isDictatingToFrontApp,
+            isAlwaysListening: isAlwaysListening,
+            askIslandStatus: askIslandStatus,
+            guideStepUnderWay: guideStepUnderWay
+        )
+    }
+
+    /// The microphone level now travels on `islandInputs.audioLevelBus`, fed by the dictation
+    /// manager's render tap and by the Realtime session. This only keeps the plain
+    /// `currentAudioPowerLevel` copy truthful for its remaining readers; the bus's own ~30 Hz
+    /// throttle is the only rate any of them can see.
+    private func bindAudioLevelBus() {
+        audioPowerCancellable = islandInputs.audioLevelBus.$level
             .receive(on: DispatchQueue.main)
             .sink { [weak self] powerLevel in
-                self?.currentAudioPowerLevel = powerLevel
+                guard let self, self.currentAudioPowerLevel != powerLevel else { return }
+                self.currentAudioPowerLevel = powerLevel
             }
     }
 
@@ -1255,7 +1308,9 @@ final class CompanionManager: ObservableObject {
 
     /// True while a dictation take is listening or transcribing: the words go where the cursor is,
     /// not to OpenClicky. Mirrors the take controller for the HUD.
-    @Published private(set) var isDictatingToFrontApp = false
+    @Published private(set) var isDictatingToFrontApp = false {
+        didSet { syncIslandInputs() }
+    }
 
     /// Dictation: the orb, the engines, the formatting, history. Owned here so the shortcut tap,
     /// the Realtime microphone and the window all meet in one place.
@@ -2343,7 +2398,9 @@ final class CompanionManager: ObservableObject {
     /// The step of the guide under way (1, 2, …) from the first step until the guide ends; nil when
     /// there is no guide. The island turns into the guide's stop strip and the pointer carries
     /// "esc to stop" while it is set.
-    @Published private(set) var guideStepUnderWay: Int?
+    @Published private(set) var guideStepUnderWay: Int? {
+        didSet { syncIslandInputs() }
+    }
 
     /// The reply was one step of a guide: once the person does it, ask for the next step on a fresh screenshot.
     private func waitForTheGuidedStepToBeDone() {
@@ -2401,10 +2458,14 @@ final class CompanionManager: ObservableObject {
 
     /// From the moment the ask lane takes a question (the pause before sending included) until its
     /// answer has been said, failed, or was stopped. Esc and a click on the island stop it.
-    @Published var isAskInFlight = false
+    @Published var isAskInFlight = false {
+        didSet { syncIslandInputs() }
+    }
     /// What the island's status says instead of the ask lane's state, while set: the pause before
     /// sending the screen, or a reply that was not sure what to point at.
-    @Published private(set) var askIslandStatus: String?
+    @Published private(set) var askIslandStatus: String? {
+        didSet { syncIslandInputs() }
+    }
     private var askIslandStatusExpiry: Task<Void, Never>?
 
     /// Puts `status` on the island for a while (a new question or a stop takes it away sooner).

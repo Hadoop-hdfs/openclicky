@@ -12,6 +12,7 @@ import AppKit
 import AVFoundation
 import Combine
 import Foundation
+import os
 import Speech
 
 enum BuddyPushToTalkShortcut {
@@ -113,6 +114,28 @@ final class BuddyDictationManager: NSObject, ObservableObject {
     /// (dictation retains a failed take so it can be retried). Captured when the tap is installed.
     var audioRetentionSink: (@Sendable (AVAudioPCMBuffer) -> Void)?
 
+    /// The island's meter, handed in by `CompanionManager` once it exists. `nonisolated(unsafe)`
+    /// because the audio tap reads it on the render thread, where it only calls the bus's own
+    /// locked, nonisolated entry point; every other access here is on the main actor.
+    nonisolated(unsafe) private var audioLevelBus: AudioLevelBus?
+
+    /// The smoothed meter state the render tap writes under a lock, plus whether a main-actor
+    /// drain is already scheduled. One pending level and one drain at a time keeps a 47 Hz tap
+    /// from queueing a main-queue block per buffer.
+    private struct AudioLevelMeter {
+        var level: CGFloat = 0
+        var pending: CGFloat?
+        var isDrainScheduled = false
+    }
+
+    private let audioLevelMeter = OSAllocatedUnfairLock(initialState: AudioLevelMeter())
+
+    /// Routes the microphone meter into the island's bus. Only the island's own talk lane does
+    /// this; a dictation take's manager keeps its meter to itself.
+    func attachAudioLevelBus(_ bus: AudioLevelBus) {
+        audioLevelBus = bus
+    }
+
     func updateContextualKeyterms(_ contextualKeyterms: [String]) {
         self.contextualKeyterms = contextualKeyterms
     }
@@ -173,7 +196,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         isFinalizingTranscript = false
         isRecordingFromKeyboardShortcut = true
         isKeyboardShortcutSessionActiveOrFinalizing = true
-        currentAudioPowerLevel = 0
+        resetAudioLevelMeter()
 
         guard !Task.isCancelled else {
             print("🎙️ BuddyDictationManager: start cancelled (shortcut released before recording began)")
@@ -442,7 +465,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         isRecordingFromKeyboardShortcut = false
         isKeyboardShortcutSessionActiveOrFinalizing = false
         isFinalizingTranscript = false
-        currentAudioPowerLevel = 0
+        resetAudioLevelMeter()
     }
 
     private func buildTranscriptionKeyterms() -> [String] {
@@ -479,8 +502,9 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         return orderedKeyterms
     }
 
-    /// `nonisolated` because the audio tap calls it on the render thread. It reads nothing off
-    /// `self` before hopping to the main queue, which is what makes that safe — keep it that way.
+    /// `nonisolated` because the audio tap calls it on the render thread. It touches only the
+    /// locked meter and the bus's locked entry point — nothing else off `self` — which is what
+    /// makes that safe; keep it that way.
     private nonisolated func updateAudioPowerLevel(from audioBuffer: AVAudioPCMBuffer) {
         guard let channelData = audioBuffer.floatChannelData else { return }
 
@@ -495,22 +519,49 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         }
 
         let rootMeanSquare = sqrt(summedSquares / Float(frameCount))
-        let boostedLevel = min(max(rootMeanSquare * 10.2, 0), 1)
+        let boostedLevel = CGFloat(min(max(rootMeanSquare * 10.2, 0), 1))
 
-        DispatchQueue.main.async { [weak self] in
-            // `DispatchQueue.main.async` lands on the main thread, so the main actor's state is
-            // genuinely ours here; `assumeIsolated` is how that is stated to the compiler now that
-            // the caller is nonisolated, and it traps rather than corrupts if it ever stops holding.
-            MainActor.assumeIsolated {
-                guard let self else { return }
-
-                let smoothedAudioPowerLevel = max(
-                    CGFloat(boostedLevel),
-                    self.currentAudioPowerLevel * 0.72
-                )
-                self.currentAudioPowerLevel = smoothedAudioPowerLevel
-            }
+        let meter = audioLevelMeter.withLock { state -> (level: CGFloat, needsDrain: Bool) in
+            // Decay between buffers, so the meter falls smoothly instead of flickering.
+            state.level = max(boostedLevel, state.level * 0.72)
+            state.pending = state.level
+            guard !state.isDrainScheduled else { return (state.level, false) }
+            state.isDrainScheduled = true
+            return (state.level, true)
         }
+
+        // The island's waveform reads the bus; it throttles and coalesces on its own side.
+        audioLevelBus?.publishFromAudioThread(meter.level)
+
+        guard meter.needsDrain else { return }
+        Task { @MainActor [weak self] in
+            self?.drainAudioLevelMeter()
+        }
+    }
+
+    /// Hands the newest level to this manager's own `@Published` meter, which the dictation
+    /// window and `DictationCapturing` still watch. Runs at most once per scheduled drain, and a
+    /// level that has not visibly moved is not republished.
+    private func drainAudioLevelMeter() {
+        let newestLevel = audioLevelMeter.withLock { state -> CGFloat? in
+            let level = state.pending
+            state.pending = nil
+            state.isDrainScheduled = false
+            return level
+        }
+        guard let newestLevel else { return }
+        guard newestLevel == 0 || abs(newestLevel - currentAudioPowerLevel) >= 0.015 else { return }
+        if currentAudioPowerLevel != newestLevel { currentAudioPowerLevel = newestLevel }
+    }
+
+    /// Back to silence: a new take starts from zero, and the island's meter is cleared with it.
+    private func resetAudioLevelMeter() {
+        audioLevelMeter.withLock { state in
+            state.level = 0
+            state.pending = 0
+        }
+        if currentAudioPowerLevel != 0 { currentAudioPowerLevel = 0 }
+        audioLevelBus?.reset()
     }
 
     private func requestMicrophoneAndSpeechPermissionsIfNeeded() async -> Bool {
