@@ -128,8 +128,7 @@ final class NotchHUDModel: ObservableObject {
     /// A side drawer is a narrow column with its content stacked, not the notch panel moved.
     var fullWidth: CGFloat {
         if placement.isSideDrawer { return 360 }
-        let component = registry.first { $0.id == selection.active } ?? registry[0]
-        return max(component.preferredWidth ?? 512, 512)
+        return max(activeComponentMetrics.width ?? 512, 512)
     }
 
     /// The open panel's band row: the band plus a little air above the controls, so the pill and
@@ -175,6 +174,9 @@ final class NotchHUDModel: ObservableObject {
     var opensOnRest = IslandRestOpens.current()
     /// Called when a rest opens the panel (the haptic tap).
     var onOpenedByRest: (() -> Void)?
+    /// A click on a card's body, outside its own buttons: the card goes the way its ✕ does.
+    /// The HUD manager routes it to the controller that owns the card's state.
+    var onDismissCard: ((NotchHUDExpansion) -> Void)?
     private var dwellTask: Task<Void, Never>?
     var plateWidth: CGFloat { placement.isSideDrawer ? 360 : 512 }
     var plateHeight: CGFloat { cardTopInset + (plateCard?.contentHeight ?? 0) }
@@ -267,19 +269,45 @@ final class NotchHUDModel: ObservableObject {
     var composerHeight: CGFloat { geometry.notchHeight + composerContentHeight }
     // MARK: The slot
 
+    /// The active component's identity and the size it asks for, resolved when the selection or
+    /// the switches change instead of on every geometry read. Home works its size out from its
+    /// switches, which read UserDefaults: the open island must not do that per frame.
+    private struct ActiveComponentMetrics: Equatable {
+        let id: String
+        let width: CGFloat?
+        let height: CGFloat
+    }
+    private var activeComponentMetrics: ActiveComponentMetrics
+
+    /// What the selection was last worked out from: the moment's component and the enabled ids.
+    /// A context tick that moves neither (a partial transcript's words) leaves the slot alone.
+    private struct SelectionInputs: Equatable {
+        let contextualKey: String?
+        let enabledIDs: Set<String>
+    }
+    private var selectionInputs: SelectionInputs?
+
     /// The components the slot can show; the built-ins unless a test swaps them.
     var registry: [any IslandComponent] {
-        didSet { recomputeSelection() }
+        didSet {
+            refreshEnabledComponentIDs()
+            recomputeSelection()
+        }
     }
     /// The user's default component and order.
     var componentSettings: IslandComponentSettings {
-        didSet { recomputeSelection() }
+        didSet {
+            refreshEnabledComponentIDs()
+            recomputeSelection()
+        }
     }
     /// The built-ins and the extras the user turned on: the only ids the selector may use. The
     /// UI tour swaps in its own set so a shot can show an extra without touching Settings.
+    /// Cached: the switches live in UserDefaults, and a partial transcript must not read them.
     var enabledComponentIDs: Set<String> {
-        debugEnabledComponentIDs ?? IslandComponentSettings.enabledIDs(in: registry, settings: componentSettings)
+        debugEnabledComponentIDs ?? cachedEnabledComponentIDs
     }
+    private var cachedEnabledComponentIDs: Set<String>
     var debugEnabledComponentIDs: Set<String>? {
         didSet { recomputeSelection() }
     }
@@ -297,6 +325,10 @@ final class NotchHUDModel: ObservableObject {
         guard self.context != context else { return }
         if context.contextualKey != self.context.contextualKey { componentOverride = nil }
         self.context = context
+        // The words of a live take arrive a partial at a time; only a change to what the selector
+        // looks at (the moment's component, the switches) is worth picking again.
+        let inputs = SelectionInputs(contextualKey: context.contextualKey, enabledIDs: enabledComponentIDs)
+        guard inputs != selectionInputs else { return }
         recomputeSelection()
     }
 
@@ -309,6 +341,7 @@ final class NotchHUDModel: ObservableObject {
 
     /// The default or the order changed in Settings: pick again.
     func refreshComponentSettings() {
+        refreshEnabledComponentIDs()
         recomputeSelection()
         // Home's size follows its switches (a column on or off), which no selection change
         // reports: let the window follow while the island is open.
@@ -318,11 +351,26 @@ final class NotchHUDModel: ObservableObject {
         }
     }
 
+    private func refreshEnabledComponentIDs() {
+        cachedEnabledComponentIDs = IslandComponentSettings.enabledIDs(in: registry, settings: componentSettings)
+    }
+
+    /// The active component's cached size, resolved from the registry once per selection change.
+    /// Home reports its size from its switches (a UserDefaults read), so this must not be a
+    /// computed lookup on every geometry read.
+    private static func componentMetrics(for activeID: String, in registry: [any IslandComponent]) -> ActiveComponentMetrics {
+        let component = registry.first { $0.id == activeID } ?? registry[0]
+        return ActiveComponentMetrics(id: component.id, width: component.preferredWidth, height: component.preferredHeight)
+    }
+
     private func recomputeSelection() {
+        selectionInputs = SelectionInputs(contextualKey: context.contextualKey, enabledIDs: enabledComponentIDs)
         let selection = IslandComponentSelector.select(registry: registry, order: componentSettings.order, defaultID: componentSettings.defaultID, override: componentOverride, context: context, enabled: enabledComponentIDs)
-        guard selection != self.selection else { return }
+        let metrics = Self.componentMetrics(for: selection.active, in: registry)
+        guard selection != self.selection || metrics != activeComponentMetrics else { return }
         let sizeBefore = (fullWidth, fullHeight)
         self.selection = selection
+        activeComponentMetrics = metrics
         if expansion == .full && (fullWidth, fullHeight) != sizeBefore { onLayoutChanged?() }
     }
 
@@ -344,9 +392,8 @@ final class NotchHUDModel: ObservableObject {
     /// The active component's height: 45 pt for the shortcuts row under a notch, 92 in a side
     /// drawer (the (i) stacks over the shortcut grid), else what the component asks for.
     var slotHeight: CGFloat {
-        let component = registry.first { $0.id == selection.active } ?? registry[0]
-        if placement.isSideDrawer && (component.id == IslandComponentRegistry.shortcutsID || component.id == IslandComponentRegistry.homeID) { return 92 }
-        return component.preferredHeight
+        if placement.isSideDrawer && (activeComponentMetrics.id == IslandComponentRegistry.shortcutsID || activeComponentMetrics.id == IslandComponentRegistry.homeID) { return 92 }
+        return activeComponentMetrics.height
     }
 
     /// The band, then the slot (88 pt under a notch with the shortcuts, Claude Design's "max 88pt"),
@@ -452,7 +499,12 @@ final class NotchHUDModel: ObservableObject {
         let registry = registry ?? IslandComponentRegistry.all
         self.registry = registry
         self.componentSettings = componentSettings
-        self.selection = IslandComponentSelector.select(registry: registry, order: componentSettings.order, defaultID: componentSettings.defaultID, override: nil, context: .idle, enabled: IslandComponentSettings.enabledIDs(in: registry, settings: componentSettings))
+        let enabledIDs = IslandComponentSettings.enabledIDs(in: registry, settings: componentSettings)
+        let selection = IslandComponentSelector.select(registry: registry, order: componentSettings.order, defaultID: componentSettings.defaultID, override: nil, context: .idle, enabled: enabledIDs)
+        self.selection = selection
+        self.cachedEnabledComponentIDs = enabledIDs
+        self.activeComponentMetrics = Self.componentMetrics(for: selection.active, in: registry)
+        self.selectionInputs = SelectionInputs(contextualKey: IslandContext.idle.contextualKey, enabledIDs: enabledIDs)
     }
 
     func setHovering(_ hovering: Bool) {
@@ -466,7 +518,14 @@ final class NotchHUDModel: ObservableObject {
         if hovering, opensOnRest, !placement.isSideDrawer {
             dwellTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(IslandMotion.dwellSeconds * 1_000_000_000))
-                guard !Task.isCancelled, let self, self.isHovering, self.expansion == .peek else { return }
+                guard !Task.isCancelled, let self, self.isHovering else { return }
+                // A busy island is the compact strip, never the peek, so a rest on it has to open
+                // the panel from there too (the busy strip otherwise stays a strip for as long as
+                // the agent works). `reconcile` still refuses while setup, speech or the guide
+                // owns the strip; the goodbye keeps its caption.
+                let canOpen = self.expansion == .peek
+                    || (self.expansion == .compact && !self.isSayingGoodbye)
+                guard canOpen else { return }
                 self.isDwellOpen = true
                 self.onOpenedByRest?()
                 self.reconcile()
@@ -593,13 +652,17 @@ final class NotchHUDModel: ObservableObject {
 
     /// A click on the island body: opens the panel (or closes it), except where the click already
     /// means something else: the busy strip while speaking or in a guide is a stop button (the view
-    /// handles that before calling this), and the cards and the composer own their own buttons.
+    /// handles that before calling this); the cards' own buttons run their actions; a click on a
+    /// card's body closes it; the composer, setup and settings own their clicks.
     func islandClicked() {
         guard !isSetupInProgress else { return }
         switch expansion {
         case .compact:
             guard !isSpeaking, guideStep == nil else { return }
-        case .connect, .permission, .composer, .tour, .plate, .notice, .reply, .settings:
+        case .connect, .notice, .plate, .reply:
+            onDismissCard?(expansion)
+            return
+        case .permission, .composer, .tour, .settings:
             return
         case .collapsed, .peek, .full:
             break
@@ -825,6 +888,29 @@ final class NotchHUDWindow: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// Esc pressed with the panel key (the composer, settings' search, the tour's field): the card
+    /// or panel showing goes, the way its ✕ does. A field editor that wants Esc handles it first
+    /// and never reaches here. True when the press was used.
+    var onEscape: (() -> Bool)?
+
+    override func keyDown(with event: NSEvent) {
+        guard event.keyCode == 53, let onEscape, onEscape() else {
+            super.keyDown(with: event)
+            return
+        }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        guard let onEscape, onEscape() else { return super.cancelOperation(sender) }
+    }
+}
+
+/// The island's SwiftUI surface. A click on it lands even when OpenClicky is not the active app:
+/// the panel is non-activating, so without this the first click only wakes the app and the island
+/// ignores it (the same rule the orb, the shelf, the notes and the window switcher follow).
+final class NotchHUDHostingView: NSHostingView<NotchHUDView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 // MARK: - Manager
@@ -908,6 +994,8 @@ final class NotchHUDManager {
     private var hasCompactDetailLine = false
     private var screenChangeObserver: NSObjectProtocol?
     private var clickOutsideMonitor: Any?
+    /// Esc while the island holds the app's keyboard: the card or panel showing goes.
+    private var escapeMonitor: Any?
     private var hoverPollTimer: Timer?
     private var busyCancellables = Set<AnyCancellable>()
     /// Where the islands live (Settings → general → "where openclicky lives").
@@ -1132,6 +1220,8 @@ final class NotchHUDManager {
             installClickOutsideMonitor()
             startHoverPolling()
         }
+        // hide() takes the monitor down; showing again puts it back.
+        if escapeMonitor == nil { installEscapeMonitor() }
         syncInstancesWithScreens()
         for instance in instances {
             resizeWindow(instance)
@@ -1141,7 +1231,13 @@ final class NotchHUDManager {
 
     func hide() {
         isShown = false
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        escapeMonitor = nil
         instances.forEach { $0.window.orderOut(nil) }
+    }
+
+    deinit {
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
     }
 
     /// Moves every island to `placement` (notch, a side drawer, or hidden while idle).
@@ -1234,10 +1330,11 @@ final class NotchHUDManager {
     /// The one-off card is up (not waiting behind the busy strip or another card).
     var isShowingNotice: Bool { primaryInstance?.model.expansion == .notice }
 
-    /// The pointer is on the main island: a one-off card's clock holds.
+    /// The pointer is on the main island: a one-off card's clock holds. The island's own rectangle,
+    /// not a margin around it: resting near the island must not freeze a countdown for good.
     var isPointerOnPrimaryIsland: Bool {
         guard let model = primaryInstance?.model else { return false }
-        return model.islandFrame.insetBy(dx: -14, dy: -14).contains(NSEvent.mouseLocation)
+        return model.islandFrame.contains(NSEvent.mouseLocation)
     }
 
     /// The screen the main island is on, in AppKit coordinates: where the deck of suggestions opens.
@@ -1292,7 +1389,7 @@ final class NotchHUDManager {
             // The window frame must stay authoritative. An NSHostingView used directly as the
             // content view re-fits the window to SwiftUI's fitting size (the hidden full panel),
             // so it is wrapped in a plain container view that simply fills the window.
-            let hostingView = NSHostingView(rootView: NotchHUDView(model: model, companionManager: companionManager))
+            let hostingView = NotchHUDHostingView(rootView: NotchHUDView(model: model, companionManager: companionManager))
             hostingView.sizingOptions = []
             let containerView = NSView(frame: NSRect(origin: .zero, size: hudWindow.frame.size))
             hostingView.translatesAutoresizingMaskIntoConstraints = true
@@ -1304,6 +1401,15 @@ final class NotchHUDManager {
             model.onLayoutChanged = { [weak self, weak instance] in
                 guard let self, let instance else { return }
                 self.resizeWindow(instance)
+            }
+            model.onDismissCard = { [weak self, weak model] expansion in
+                guard let self, let model else { return }
+                self.dismissCard(expansion, on: model)
+            }
+            // The panel gets Esc when it is the key window and no field editor took it.
+            hudWindow.onEscape = { [weak self, weak model] in
+                guard let self, let model else { return false }
+                return self.dismissForEscape(model)
             }
             instances.append(instance)
             resizeWindow(instance)
@@ -1361,6 +1467,19 @@ final class NotchHUDManager {
     private var islandContextTimer: Timer?
     private var isMediaPlaying = false
 
+    /// Everything a rebuild of `IslandContext` depends on, so an input re-publishing unchanged
+    /// values does not rebuild (and reapply) the moment. Tuples do not conform to `Equatable`,
+    /// which `.removeDuplicates()` needs, hence the named type.
+    private struct IslandContextInputs: Equatable {
+        let takeState: DictationTakeController.TakeState
+        let lastTake: TakeRecord?
+        let liveTranscript: String
+        let agentActivityText: String?
+        let isResultCardUp: Bool
+        let placement: HUDPlacement
+        let engineCanRun: Bool
+    }
+
     private func observeIslandContext(of companionManager: CompanionManager) {
         let takeController = companionManager.dictationTakeController
         let settings = companionManager.dictationSettings
@@ -1371,14 +1490,23 @@ final class NotchHUDManager {
             .removeDuplicates()
         Publishers.CombineLatest4(takeController.$state, takeController.$lastTake, companionManager.orbModel.$liveTranscript, companionManager.$agentActivityText)
             .combineLatest(companionManager.agentResultPanelManager.state.$isVisible, companionManager.$hudPlacement, engineCanRun)
-            .sink { [weak self] takeAndAgent, isResultCardUp, placement, engineCanRun in
-                guard let self else { return }
+            .map { takeAndAgent, isResultCardUp, placement, engineCanRun in
                 let (takeState, lastTake, liveTranscript, agentActivityText) = takeAndAgent
+                return IslandContextInputs(
+                    takeState: takeState, lastTake: lastTake, liveTranscript: liveTranscript,
+                    agentActivityText: agentActivityText, isResultCardUp: isResultCardUp,
+                    placement: placement, engineCanRun: engineCanRun)
+            }
+            // Each input re-publishes on its own (the take controller's last take, the placement):
+            // the moment is rebuilt only when one of them actually changed.
+            .removeDuplicates()
+            .sink { [weak self] inputs in
+                guard let self else { return }
                 let now = Date()
                 var context = IslandContext.make(
-                    takeState: takeState, lastTake: lastTake, takeLandedAt: nil, liveTranscript: liveTranscript,
-                    agentActivityText: agentActivityText, isResultCardUp: isResultCardUp,
-                    engineCanRun: engineCanRun, placement: placement, now: now
+                    takeState: inputs.takeState, lastTake: inputs.lastTake, takeLandedAt: nil, liveTranscript: inputs.liveTranscript,
+                    agentActivityText: inputs.agentActivityText, isResultCardUp: inputs.isResultCardUp,
+                    engineCanRun: inputs.engineCanRun, placement: inputs.placement, now: now
                 )
                 context.takeLandedAt = IslandContext.landingTime(previous: self.latestIslandContext, next: context, now: now)
                 context.isMediaPlaying = self.isMediaPlaying
@@ -1462,7 +1590,8 @@ final class NotchHUDManager {
         }
     }
 
-    /// A click anywhere outside the HUD closes a pinned-open panel or the composer.
+    /// A click anywhere outside the HUD closes a pinned-open panel or the composer, and a card
+    /// showing (a notice's countdown would otherwise keep the card up until it runs out).
     private func installClickOutsideMonitor() {
         clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in
@@ -1470,11 +1599,88 @@ final class NotchHUDManager {
                 #if DEBUG
                 if self.debugKeepsPanelsOpen { return }
                 #endif
-                for instance in self.instances where instance.model.expansion == .full || instance.model.expansion == .settings {
-                    instance.model.close()
+                for instance in self.instances {
+                    switch instance.model.expansion {
+                    case .full, .settings:
+                        instance.model.close()
+                    case .notice, .reply, .plate, .connect:
+                        self.dismissCard(instance.model.expansion, on: instance.model)
+                    default:
+                        break
+                    }
                 }
                 self.closeTextComposer()
             }
+        }
+    }
+
+    /// The card a click on its body closes: the same thing its ✕ does, through the controller that
+    /// owns the card's state (the model only shows a copy of it).
+    private func dismissCard(_ expansion: NotchHUDExpansion, on model: NotchHUDModel) {
+        guard let companionManager else { return }
+        switch expansion {
+        case .reply:
+            companionManager.islandReply.withdraw()
+        case .notice:
+            companionManager.islandNotices.dismiss()
+        case .plate:
+            switch model.plateCard {
+            case .deck?:
+                // The deck's own gather, which reports back as closed.
+                companionManager.plateController.closeDeck()
+            case .feedback?:
+                companionManager.plateController.dismissFeedback()
+            default:
+                companionManager.plateController.notNow()
+            }
+        case .connect:
+            // "Not now": hidden until the app next comes to the front.
+            companionManager.appConnectPromptController.answer(.notNow)
+        default:
+            break
+        }
+    }
+
+    /// Esc while the island holds the app's keyboard: the card or panel showing goes. A text view
+    /// that owns Esc inside the open panel (the Notes tool) keeps it; the composer and the tour's
+    /// field are states of their own, whose field editors already handle Esc.
+    private func installEscapeMonitor() {
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53 else { return event }
+            // A local monitor fires on the main thread; the HUD is main-actor state. Only a Bool
+            // crosses out, so the event itself is never sent into the isolated closure.
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self else { return false }
+                // Only while one of the islands is the key window: Esc in the Settings window or
+                // the app's own windows belongs to them.
+                guard let instance = self.instances.first(where: { $0.window.isKeyWindow }) else { return false }
+                switch instance.model.expansion {
+                case .reply, .notice, .full, .settings:
+                    // An editor inside the panel (the Notes tool) owns Esc: the first press ends
+                    // the edit, not the panel. A field editor (settings' search) does not.
+                    if let editor = instance.window.firstResponder as? NSTextView, !editor.isFieldEditor { return false }
+                    return self.dismissForEscape(instance.model)
+                default:
+                    return false
+                }
+            }
+            return handled ? nil : event
+        }
+    }
+
+    /// Esc on a panel: the full panel and settings close, a card goes the way its ✕ does. False
+    /// for a state whose Esc belongs elsewhere (the composer's field, setup's cards).
+    @discardableResult
+    private func dismissForEscape(_ model: NotchHUDModel) -> Bool {
+        switch model.expansion {
+        case .full, .settings:
+            model.close()
+            return true
+        case .reply, .notice, .plate, .connect:
+            dismissCard(model.expansion, on: model)
+            return true
+        default:
+            return false
         }
     }
 
