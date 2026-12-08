@@ -153,6 +153,7 @@ final class NotchHUDModel: ObservableObject {
     @Published var plateCard: PlateIslandCard?
     /// The settings page showing in the island's drop-down; nil when settings are closed.
     @Published private(set) var settingsPage: DictationSettingsPage?
+    var onSettingsClosed: (() -> Void)?
     var settingsHeight: CGFloat { cardTopInset + IslandSettingsLayout.height(visibleHeight: geometry.visibleFrame.height) }
 
     /// Opens the drop-down at a page, or turns to it.
@@ -546,15 +547,16 @@ final class NotchHUDModel: ObservableObject {
         guard isHovering != hovering else { return }
         isHovering = hovering
         dwellTask?.cancel()
-        if hovering, opensOnRest, !placement.isSideDrawer {
+        if hovering, opensOnRest {
             dwellTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(IslandMotion.dwellSeconds * 1_000_000_000))
-                guard !Task.isCancelled, let self, self.isHovering else { return }
+                guard !Task.isCancelled, let self, self.isHovering, self.opensOnRest else { return }
                 // A busy island is the compact strip, never the peek, so a rest on it has to open
                 // the panel from there too (the busy strip otherwise stays a strip for as long as
                 // the agent works). `reconcile` still refuses while setup, speech or the guide
                 // owns the strip; the goodbye keeps its caption.
                 let canOpen = self.expansion == .peek
+                    || (self.placement.isSideDrawer && self.expansion == .collapsed)
                     || (self.expansion == .compact && !self.isSayingGoodbye)
                 guard canOpen else { return }
                 self.isDwellOpen = true
@@ -733,12 +735,14 @@ final class NotchHUDModel: ObservableObject {
     }
 
     func close() {
+        let hadSettings = settingsPage != nil
         settingsPage = nil
         isPinnedOpen = false
         isHovering = false
         isDwellOpen = false
         dwellTask?.cancel()
         reconcile(immediately: true)
+        if hadSettings { onSettingsClosed?() }
     }
 
     /// Closes the panel for good this time: hovering reopens it only after the pointer has left.
@@ -860,11 +864,8 @@ final class NotchHUDModel: ObservableObject {
         } else if isDwellOpen && isHovering && !isSetupInProgress && !isSpeaking && guideStep == nil {
             // The pointer rested on the island: the panel stays open while it is there.
             target = .full
-        } else if isHovering && !isSetupInProgress && !isSpeaking && guideStep == nil && placement.isSideDrawer {
-            // A drawer's handle is too small to peek: hovering it opens the drawer.
-            target = .full
-        } else if isHovering && !isSetupInProgress && !isSpeaking && guideStep == nil && !isBusy && captionText == nil {
-            // Hovering only teases; a click opens the panel.
+        } else if isHovering && !isSetupInProgress && !isSpeaking && guideStep == nil && !isBusy && captionText == nil && !placement.isSideDrawer {
+            // Only the notch has a peek; a drawer stays on its handle until dwell or click.
             target = .peek
         } else {
             target = restingExpansion
@@ -873,12 +874,14 @@ final class NotchHUDModel: ObservableObject {
             setExpansion(target)
             return
         }
+        guard target != expansion || isDwellOpen else { return }
         // Grace period so the panel does not flicker when the pointer skims the edge.
         collapseTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000)
-            // Hovering or a pinned panel holds the island open, except during setup, where the
-            // pointer resting on the tour card must not keep the busy strip from showing.
-            guard !Task.isCancelled, let self, self.isSetupInProgress || ((self.isSpeaking || self.guideStep != nil) && !self.isPinnedOpen) || (!self.isHovering && !self.isPinnedOpen), !self.isComposerOpen else { return }
+            // The hover may hold a notch peek, but not an undwelled drawer or a setup/stop strip.
+            guard !Task.isCancelled, let self, !self.isComposerOpen else { return }
+            let hoverHoldsPanel = self.isHovering && !self.placement.isSideDrawer && !self.isSpeaking && self.guideStep == nil
+            guard self.isSetupInProgress || (!self.isPinnedOpen && !hoverHoldsPanel) else { return }
             self.isDwellOpen = false
             self.setExpansion(self.restingExpansion)
         }
@@ -920,6 +923,33 @@ final class NotchHUDWindow: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    var onSettingsTextInput: (() -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if becomesKeyOnlyIfNeeded, targetsEditableText(event) { onSettingsTextInput?() }
+        super.sendEvent(event)
+    }
+
+    private func targetsEditableText(_ event: NSEvent) -> Bool {
+        func isEditableText(_ view: NSView) -> Bool {
+            if let field = view as? NSTextField { return field.isEnabled && field.isEditable }
+            return (view as? NSTextView)?.isEditable == true
+        }
+
+        switch event.type {
+        case .leftMouseDown:
+            guard let contentView else { return false }
+            let location = contentView.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+            guard let hit = contentView.hitTest(location) else { return false }
+            return sequence(first: hit, next: \.superview).contains(where: isEditableText)
+        case .keyDown:
+            guard let responder = firstResponder as? NSView else { return false }
+            return isEditableText(responder)
+        default:
+            return false
+        }
+    }
 
     /// Esc pressed with the panel key (the composer, settings' search, the tour's field): the card
     /// or panel showing goes, the way its ✕ does. A field editor that wants Esc handles it first
@@ -965,10 +995,9 @@ private final class IslandHitTestHostingView: NSHostingView<NotchHUDView> {
 
 // MARK: - Manager
 
-/// Owns one HUD window per screen. The screen with the hardware notch hosts the primary HUD (the
-/// first-run tour flies the cursor out of it); every other display gets the same island drawn as a pill under its menu
-/// bar, so the HUD is reachable wherever the pointer is. Each window is sized to its state so the
-/// transparent area never blocks clicks elsewhere.
+/// Owns one HUD window per screen and keeps the same primary display until it goes away. The
+/// first-run tour flies the cursor out of the primary HUD; every other display gets an island
+/// too, so it is reachable wherever the pointer is. Each window fits its visible state.
 @MainActor
 final class NotchHUDManager {
     private final class Instance {
@@ -978,6 +1007,7 @@ final class NotchHUDManager {
         let hostingView: NSView
         var pendingShrink: (frame: CGRect, work: DispatchWorkItem)?
         var pointerIsHovering = false
+        var applicationActiveBeforeSettings: NSRunningApplication?
 
         func cancelShrink() {
             pendingShrink?.work.cancel()
@@ -995,6 +1025,7 @@ final class NotchHUDManager {
     }
 
     private var instances: [Instance] = []
+    private var primaryScreenID: CGDirectDisplayID?
     /// One per app, sampling only while a System tile row is on screen.
     let systemStats = SystemStatsStore(sampler: MachSystemStatsSampler())
     /// One per app: what was dropped on the island, kept across launches.
@@ -1085,10 +1116,15 @@ final class NotchHUDManager {
 
     private var islandDefaults = IslandDefaults()
 
-    /// The screen the primary HUD lives on: the one with a hardware notch, else the menu-bar screen.
-    /// (`NSScreen.main` follows keyboard focus and can be an external display.)
-    private static var primaryScreen: NSScreen? {
-        NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.screens.first
+    private func primaryScreen(in screens: [NSScreen]) -> NSScreen? {
+        if let primaryScreenID, let current = screens.first(where: { Self.screenID(of: $0) == primaryScreenID }) {
+            return current
+        }
+        let mainID = CGMainDisplayID()
+        func lowerID(_ lhs: NSScreen, _ rhs: NSScreen) -> Bool { Self.screenID(of: lhs) < Self.screenID(of: rhs) }
+        return screens.lazy.filter { NotchGeometry.forScreen($0).hasHardwareNotch }.min(by: lowerID)
+            ?? screens.first(where: { Self.screenID(of: $0) == mainID })
+            ?? screens.min(by: lowerID)
     }
 
     private static func screenID(of screen: NSScreen) -> CGDirectDisplayID {
@@ -1096,7 +1132,8 @@ final class NotchHUDManager {
     }
 
     private var primaryInstance: Instance? {
-        instances.first(where: { $0.model.geometry.hasHardwareNotch }) ?? instances.first
+        guard let primaryScreenID else { return nil }
+        return instances.first(where: { $0.screenID == primaryScreenID })
     }
 
     /// Just under the primary screen's notch: where the buddy starts when it is introduced from
@@ -1113,7 +1150,7 @@ final class NotchHUDManager {
 
     private var dockGeometry: NotchGeometry {
         if let primaryInstance { return primaryInstance.model.geometry }
-        return Self.primaryScreen.map(NotchGeometry.forScreen)
+        return primaryScreen(in: NSScreen.screens).map(NotchGeometry.forScreen)
             ?? NotchGeometry(screenFrame: .zero, hasHardwareNotch: false, notchWidth: 190, notchHeight: 24)
     }
 
@@ -1127,6 +1164,7 @@ final class NotchHUDManager {
 
     /// The app that had the keyboard before the composer took it, so it gets it back on close.
     private var applicationActiveBeforeComposer: NSRunningApplication?
+    private var composerFocusRetries: [DispatchWorkItem] = []
 
     /// Opens the one-line composer on the island under the pointer and gives it the keyboard.
     /// The HUD panel is non-activating, so OpenClicky activates itself for the duration.
@@ -1146,12 +1184,14 @@ final class NotchHUDManager {
         NSApp.activate(ignoringOtherApps: true)
         instance.window.makeKeyAndOrderFront(nil)
         // The field is created by SwiftUI once the island has switched state, and macOS 14's
-        // cooperative activation can land late: keep putting the field in front until it takes.
-        for delay in [0.05, 0.25, 0.6, 1.2] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak instance] in
+        // cooperative activation can land late. Retry briefly, only while this composer is open.
+        for delay in [0.05, 0.25] {
+            let work = DispatchWorkItem { [weak self, weak instance] in
                 guard let self, let instance, instance.model.isComposerOpen else { return }
                 self.focusComposerField(in: instance.window)
             }
+            composerFocusRetries.append(work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
     }
 
@@ -1207,6 +1247,8 @@ final class NotchHUDManager {
 
     /// Closes the composer everywhere and hands the keyboard back to the app that had it.
     func closeTextComposer() {
+        composerFocusRetries.forEach { $0.cancel() }
+        composerFocusRetries.removeAll()
         guard instances.contains(where: { $0.model.isComposerOpen }) else { return }
         for instance in instances {
             instance.window.makeFirstResponder(nil)
@@ -1316,11 +1358,13 @@ final class NotchHUDManager {
 
     func hide() {
         isShown = false
+        closeTextComposer()
         hoverTimer?.invalidate()
         hoverTimer = nil
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         escapeMonitor = nil
         for instance in instances {
+            if instance.model.settingsPage != nil { instance.model.close() }
             instance.cancelShrink()
             instance.pointerIsHovering = false
             instance.model.setHovering(false)
@@ -1330,6 +1374,7 @@ final class NotchHUDManager {
     }
 
     deinit {
+        composerFocusRetries.forEach { $0.cancel() }
         hoverTimer?.invalidate()
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
     }
@@ -1398,22 +1443,42 @@ final class NotchHUDManager {
 
     var isShowingReply: Bool { primaryInstance?.model.expansion == .reply }
 
-    /// Drops settings down from the island under the pointer (or the main one) at a page. The
-    /// island's window takes the keyboard so the search box and the key fields can be typed in.
+    /// Drops settings down from the island under the pointer (or the primary one), without
+    /// taking the keyboard until the user interacts with a text field.
     /// False when there is no island to open them on (it is hidden, or setup has it).
     @discardableResult
-    func openSettings(_ page: DictationSettingsPage, takesKeyboard: Bool = true) -> Bool {
+    func openSettings(_ page: DictationSettingsPage) -> Bool {
         let mouseLocation = NSEvent.mouseLocation
         guard let instance = instances.first(where: { $0.model.geometry.screenFrame.contains(mouseLocation) }) ?? primaryInstance,
               !instance.model.isInvisible, !instance.model.isSetupInProgress, !instance.model.placement.isSideDrawer else { return false }
         for other in instances where other !== instance { other.model.close() }
         instance.model.showSettings(page)
         AppLog.append("island: settings opened at \(page.rawValue)")
-        if takesKeyboard {
-            NSApp.activate(ignoringOtherApps: true)
-            instance.window.makeKeyAndOrderFront(nil)
-        }
         return true
+    }
+
+    private func beginSettingsTyping(on instance: Instance) {
+        if !NSApp.isActive {
+            let frontApplication = NSWorkspace.shared.frontmostApplication
+            if frontApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                instance.applicationActiveBeforeSettings = frontApplication
+            }
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        if !instance.window.isKeyWindow { instance.window.makeKeyAndOrderFront(nil) }
+    }
+
+    private func endSettingsTyping(on instance: Instance) {
+        guard let previous = instance.applicationActiveBeforeSettings else { return }
+        instance.applicationActiveBeforeSettings = nil
+        if instances.contains(where: { $0.model.isComposerOpen }) {
+            // The composer can temporarily cover Settings and still owns the keyboard.
+            if applicationActiveBeforeComposer == nil { applicationActiveBeforeComposer = previous }
+            return
+        }
+        instance.window.makeFirstResponder(nil)
+        // An outside click may have already activated a different app.
+        if NSApp.isActive, !previous.isTerminated { previous.activate() }
     }
 
     var isShowingSettings: Bool { instances.contains { $0.model.expansion == .settings } }
@@ -1449,7 +1514,10 @@ final class NotchHUDManager {
         guard let companionManager else { return }
         let screens = NSScreen.screens
         let liveIDs = Set(screens.map(Self.screenID(of:)))
+        let oldPrimary = primaryInstance
         for instance in instances where !liveIDs.contains(instance.screenID) {
+            if instance.model.isComposerOpen { closeTextComposer() }
+            if instance.model.settingsPage != nil { instance.model.close() }
             instance.cancelShrink()
             instance.window.orderOut(nil)
         }
@@ -1495,7 +1563,16 @@ final class NotchHUDManager {
             let instance = Instance(screenID: screenID, model: model, window: hudWindow, hostingView: hostingView)
             model.onLayoutChanged = { [weak self, weak instance] in
                 guard let self, let instance else { return }
+                instance.window.becomesKeyOnlyIfNeeded = instance.model.expansion == .settings
                 self.resizeWindow(instance)
+            }
+            model.onSettingsClosed = { [weak self, weak instance] in
+                guard let self, let instance else { return }
+                self.endSettingsTyping(on: instance)
+            }
+            hudWindow.onSettingsTextInput = { [weak self, weak instance] in
+                guard let self, let instance else { return }
+                self.beginSettingsTyping(on: instance)
             }
             model.onDismissCard = { [weak self, weak model] expansion in
                 guard let self, let model else { return }
@@ -1509,6 +1586,13 @@ final class NotchHUDManager {
             instances.append(instance)
             applyFrame(model.windowFrame, to: instance)
             if isShown { hudWindow.orderFrontRegardless() }
+        }
+
+        primaryScreenID = primaryScreen(in: screens).map(Self.screenID(of:))
+        if oldPrimary?.screenID != primaryScreenID, let primary = primaryInstance {
+            primary.model.setPlateCard(plateCard)
+            primary.model.setNotice(oldPrimary?.model.notice)
+            primary.model.setReply(oldPrimary?.model.reply)
         }
     }
 
@@ -1882,7 +1966,7 @@ extension NotchHUDManager {
     /// Settings dropped down and held open without taking the keyboard, for a screenshot.
     func debugHoldSettingsOpen(_ page: DictationSettingsPage) {
         debugKeepsPanelsOpen = true
-        openSettings(page, takesKeyboard: false)
+        openSettings(page)
     }
 
     func debugOpenPrimaryPanel() { primaryInstance?.model.openPinned() }
