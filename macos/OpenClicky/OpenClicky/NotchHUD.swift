@@ -436,8 +436,7 @@ final class NotchHUDModel: ObservableObject {
         }
     }
 
-    /// How far the window reaches past the island on its open sides, so the hover margin and the
-    /// opening spring are not clipped.
+    /// Extra space for the opening spring; it is not part of the island's hit area.
     let windowMargin: CGFloat = 16
 
     /// The island's rectangle on screen (AppKit coordinates) for a size: centred under the notch,
@@ -481,6 +480,38 @@ final class NotchHUDModel: ObservableObject {
 
     /// Hidden and idle, the island is nothing at all: no hover zone, no click target.
     var isInvisible: Bool { placement == .hidden && expansion == .collapsed }
+
+    fileprivate var handleSize: CGSize? {
+        guard expansion == .collapsed, !isInvisible else { return nil }
+        if placement.isSideDrawer { return CGSize(width: 6, height: 44) }
+        return geometry.hasHardwareNotch ? nil : CGSize(width: 44, height: 6)
+    }
+
+    fileprivate var surfaceSize: CGSize {
+        if let handleSize, !placement.isSideDrawer {
+            return CGSize(width: handleSize.width, height: handleSize.height + IslandInteractionShape.handleTopInset)
+        }
+        return CGSize(width: width + interactionShape.outline.topCornerFlare * 2, height: height)
+    }
+
+    fileprivate var interactionShape: IslandInteractionShape {
+        IslandInteractionShape(
+            outline: IslandOutlineShape(
+                isSideDrawer: placement.isSideDrawer,
+                isLeftDrawer: placement == .left,
+                bottomCornerRadius: IslandCorners.bottomRadius(for: expansion, width: width),
+                topCornerFlare: isInvisible ? 0 : IslandCorners.topFlare(for: expansion, isSideDrawer: placement.isSideDrawer)
+            ),
+            handleSize: handleSize
+        )
+    }
+
+    fileprivate var hoverBounds: CGRect {
+        let size = surfaceSize
+        let frame = islandFrame(width: size.width, height: size.height)
+        let contour = interactionShape.visibleBounds(in: CGRect(origin: .zero, size: size))
+        return CGRect(x: frame.minX + contour.minX, y: frame.maxY - contour.maxY, width: contour.width, height: contour.height)
+    }
 
     /// Called whenever the expansion or the panel's size changes so the window can resize itself.
     var onLayoutChanged: (() -> Void)?
@@ -670,7 +701,7 @@ final class NotchHUDModel: ObservableObject {
         togglePinned()
     }
 
-    /// True from mouse-down to mouse-up on the island, so the view can scale it a touch.
+    /// True from mouse-down to mouse-up on the island, so the view can show press feedback.
     @Published private(set) var isPressed = false
 
     /// The open island's style (Settings → Appearance).
@@ -882,7 +913,8 @@ final class NotchHUDWindow: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         isMovableByWindowBackground = false
-        ignoresMouseEvents = false
+        // Leave ignoresMouseEvents untouched. Setting it even to false opts the panel out of
+        // WindowServer's per-pixel routing, making transparent pixels take clicks too.
         acceptsMouseMovedEvents = true
     }
 
@@ -909,8 +941,26 @@ final class NotchHUDWindow: NSPanel {
 /// The island's SwiftUI surface. A click on it lands even when OpenClicky is not the active app:
 /// the panel is non-activating, so without this the first click only wakes the app and the island
 /// ignores it (the same rule the orb, the shelf, the notes and the window switcher follow).
-final class NotchHUDHostingView: NSHostingView<NotchHUDView> {
+private final class IslandHitTestHostingView: NSHostingView<NotchHUDView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let model = rootView.model
+        guard !model.isInvisible else { return nil }
+        // AppKit supplies the point in the superview's coordinates; SwiftUI shapes use top-left.
+        let local = convert(point, from: superview)
+        let location = CGPoint(x: local.x - bounds.minX, y: isFlipped ? local.y - bounds.minY : bounds.maxY - local.y)
+        let size = model.surfaceSize
+        let x: CGFloat
+        switch model.placement {
+        case .notch, .hidden: x = (bounds.width - size.width) / 2
+        case .left: x = 0
+        case .right: x = bounds.width - size.width
+        }
+        let surface = CGRect(x: x, y: model.placement.isSideDrawer ? model.windowMargin : 0, width: size.width, height: size.height)
+        guard surface.contains(location), model.interactionShape.path(in: surface).contains(location) else { return nil }
+        return super.hitTest(point)
+    }
 }
 
 // MARK: - Manager
@@ -926,6 +976,13 @@ final class NotchHUDManager {
         let model: NotchHUDModel
         let window: NotchHUDWindow
         let hostingView: NSView
+        var pendingShrink: (frame: CGRect, work: DispatchWorkItem)?
+        var pointerIsHovering = false
+
+        func cancelShrink() {
+            pendingShrink?.work.cancel()
+            pendingShrink = nil
+        }
 
         init(screenID: CGDirectDisplayID, model: NotchHUDModel, window: NotchHUDWindow, hostingView: NSView) {
             self.screenID = screenID
@@ -933,6 +990,8 @@ final class NotchHUDManager {
             self.window = window
             self.hostingView = hostingView
         }
+
+        deinit { pendingShrink?.work.cancel() }
     }
 
     private var instances: [Instance] = []
@@ -988,6 +1047,7 @@ final class NotchHUDManager {
     var debugKeepsPanelsOpen = false
     #endif
     private weak var companionManager: CompanionManager?
+    private let islandInputs = IslandInputs()
     private var isShown = false
     private var isBusy = false
     private var isSpeaking = false
@@ -996,10 +1056,35 @@ final class NotchHUDManager {
     private var clickOutsideMonitor: Any?
     /// Esc while the island holds the app's keyboard: the card or panel showing goes.
     private var escapeMonitor: Any?
-    private var hoverPollTimer: Timer?
+    private var hoverTimer: Timer?
     private var busyCancellables = Set<AnyCancellable>()
     /// Where the islands live (Settings → general → "where openclicky lives").
     private(set) var placement = HUDPlacement.stored
+
+    private struct IslandDefaults: Equatable {
+        let look = IslandLook.current()
+        let peekDirection = IslandPeekDirection.current()
+        let opensOnRest = IslandRestOpens.current()
+        let defaultComponent: String
+        let componentOrder: [String]
+        let plugins: Set<String>
+        let homeLayout = IslandHomeLayout.current()
+        let agentNotices = UserDefaults.standard.bool(forKey: AgentSessionNotifier.enabledKey)
+
+        init() {
+            let settings = IslandComponentSettings(defaults: .standard)
+            defaultComponent = settings.defaultID
+            componentOrder = settings.order
+            plugins = Set(settings.enabledPlugins)
+        }
+
+        func hasDifferentComponents(than previous: Self) -> Bool {
+            defaultComponent != previous.defaultComponent || componentOrder != previous.componentOrder
+                || plugins != previous.plugins || homeLayout != previous.homeLayout
+        }
+    }
+
+    private var islandDefaults = IslandDefaults()
 
     /// The screen the primary HUD lives on: the one with a hardware notch, else the menu-bar screen.
     /// (`NSScreen.main` follows keyboard focus and can be an external display.)
@@ -1218,25 +1303,35 @@ final class NotchHUDManager {
             observeScreenChanges()
             observeBusyState(of: companionManager)
             installClickOutsideMonitor()
-            startHoverPolling()
         }
         // hide() takes the monitor down; showing again puts it back.
         if escapeMonitor == nil { installEscapeMonitor() }
         syncInstancesWithScreens()
         for instance in instances {
-            resizeWindow(instance)
+            instance.cancelShrink()
+            applyFrame(instance.model.windowFrame, to: instance)
             instance.window.orderFrontRegardless()
         }
+        startHoverTracking()
     }
 
     func hide() {
         isShown = false
+        hoverTimer?.invalidate()
+        hoverTimer = nil
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         escapeMonitor = nil
-        instances.forEach { $0.window.orderOut(nil) }
+        for instance in instances {
+            instance.cancelShrink()
+            instance.pointerIsHovering = false
+            instance.model.setHovering(false)
+            instance.model.setPressed(false)
+            instance.window.orderOut(nil)
+        }
     }
 
     deinit {
+        hoverTimer?.invalidate()
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
     }
 
@@ -1245,15 +1340,15 @@ final class NotchHUDManager {
         guard self.placement != placement else { return }
         self.placement = placement
         for instance in instances {
+            instance.pointerIsHovering = false
             instance.model.close()
             instance.model.placement = placement
             if let screen = NSScreen.screens.first(where: { Self.screenID(of: $0) == instance.screenID }) {
                 instance.model.geometry = NotchGeometry.forScreen(screen, placement: placement)
             }
             // Jump straight to the new spot: a delayed shrink would leave the old frame on screen.
-            instance.window.setFrame(instance.model.windowFrame, display: true)
-            fitHostingViewToWindow(instance)
-            instance.window.ignoresMouseEvents = instance.model.isInvisible
+            instance.cancelShrink()
+            applyFrame(instance.model.windowFrame, to: instance)
         }
     }
 
@@ -1356,6 +1451,7 @@ final class NotchHUDManager {
         let screens = NSScreen.screens
         let liveIDs = Set(screens.map(Self.screenID(of:)))
         for instance in instances where !liveIDs.contains(instance.screenID) {
+            instance.cancelShrink()
             instance.window.orderOut(nil)
         }
         instances.removeAll { !liveIDs.contains($0.screenID) }
@@ -1369,9 +1465,9 @@ final class NotchHUDManager {
             }
             let model = NotchHUDModel(geometry: geometry)
             model.placement = placement
-            model.look = IslandLook.current()
-            model.peekDirection = IslandPeekDirection.current()
-            model.opensOnRest = IslandRestOpens.current()
+            model.look = islandDefaults.look
+            model.peekDirection = islandDefaults.peekDirection
+            model.opensOnRest = islandDefaults.opensOnRest
             model.onOpenedByRest = { [weak companionManager] in
                 guard companionManager?.dictationSettings.haptics ?? true else { return }
                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
@@ -1389,7 +1485,7 @@ final class NotchHUDManager {
             // The window frame must stay authoritative. An NSHostingView used directly as the
             // content view re-fits the window to SwiftUI's fitting size (the hidden full panel),
             // so it is wrapped in a plain container view that simply fills the window.
-            let hostingView = NotchHUDHostingView(rootView: NotchHUDView(model: model, companionManager: companionManager))
+            let hostingView = IslandHitTestHostingView(rootView: NotchHUDView(model: model, companionManager: companionManager, inputs: islandInputs))
             hostingView.sizingOptions = []
             let containerView = NSView(frame: NSRect(origin: .zero, size: hudWindow.frame.size))
             hostingView.translatesAutoresizingMaskIntoConstraints = true
@@ -1412,13 +1508,26 @@ final class NotchHUDManager {
                 return self.dismissForEscape(model)
             }
             instances.append(instance)
-            resizeWindow(instance)
+            applyFrame(model.windowFrame, to: instance)
             if isShown { hudWindow.orderFrontRegardless() }
         }
     }
 
+    private func observeIslandInputs(from companionManager: CompanionManager) {
+        Publishers.CombineLatest4(companionManager.$voiceState, companionManager.$agentActivityText,
+                                  companionManager.$isAskInFlight, companionManager.$answeringSourceName)
+            .combineLatest(companionManager.$isClickyCursorEnabled, companionManager.$isPreparingDrawing)
+            .sink { [weak inputs = islandInputs] status, cursorEnabled, preparingDrawing in
+                inputs?.update(voiceState: status.0, agentActivityText: status.1, isAskInFlight: status.2,
+                               answeringSourceName: status.3, isClickyCursorEnabled: cursorEnabled,
+                               isPreparingDrawing: preparingDrawing)
+            }
+            .store(in: &busyCancellables)
+    }
+
     private func observeBusyState(of companionManager: CompanionManager) {
         busyCancellables.removeAll()
+        observeIslandInputs(from: companionManager)
         companionManager.$voiceState
             .combineLatest(companionManager.$agentActivityText)
             .map { voiceState, agentActivityText in voiceState != .idle || agentActivityText != nil }
@@ -1533,24 +1642,33 @@ final class NotchHUDManager {
                 self?.instances.forEach { $0.model.reduceMotionProvider = { MotionPreference.isReduced(appSetting: reduceMotion) } }
             }
             .store(in: &busyCancellables)
+        islandDefaults = IslandDefaults()
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                let look = IslandLook.current()
-                for instance in self.instances {
-                    if instance.model.look != look { instance.model.look = look }
-                    let direction = IslandPeekDirection.current()
-                    if instance.model.peekDirection != direction {
-                        instance.model.peekDirection = direction
-                        instance.model.onLayoutChanged?()
-                    }
-                    instance.model.opensOnRest = IslandRestOpens.current()
-                    instance.model.refreshComponentSettings()
-                }
-                self.syncOptionalComponents()
-            }
+            .sink { [weak self] _ in self?.applyIslandDefaults() }
             .store(in: &busyCancellables)
+    }
+
+    private func applyIslandDefaults() {
+        let next = IslandDefaults()
+        let previous = islandDefaults
+        guard next != previous else { return }
+        islandDefaults = next
+
+        let componentsChanged = next.hasDifferentComponents(than: previous)
+        for instance in instances {
+            let model = instance.model
+            if next.look != previous.look { model.look = next.look }
+            if next.peekDirection != previous.peekDirection {
+                model.peekDirection = next.peekDirection
+                model.onLayoutChanged?()
+            }
+            if next.opensOnRest != previous.opensOnRest { model.opensOnRest = next.opensOnRest }
+            if componentsChanged { model.refreshComponentSettings() }
+        }
+        if next.plugins != previous.plugins || next.agentNotices != previous.agentNotices {
+            syncOptionalComponents()
+        }
     }
 
     private func applyIslandContext(_ context: IslandContext) {
@@ -1684,65 +1802,85 @@ final class NotchHUDManager {
         }
     }
 
-    /// SwiftUI's onHover does not fire reliably in a non-key window of a background app, so the
-    /// pointer is polled against each island's current on-screen rectangle instead.
-    private func startHoverPolling() {
-        hoverPollTimer?.invalidate()
-        hoverPollTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                #if DEBUG
-                // The UI tour sets the hover itself (the peek shot) while no pointer is over the island.
-                if self.debugKeepsPanelsOpen { return }
-                #endif
-                let mouseLocation = NSEvent.mouseLocation
-                for instance in self.instances {
-                    let model = instance.model
-                    guard !model.isInvisible else {
-                        model.setHovering(false)
-                        continue
-                    }
-                    // A drag that ended without telling the island (a cancelled drag, a torn-down
-                    // destination) must not leave it open: no button down means no drag.
-                    if (model.isDragHovering || model.isDraggingOut) && NSEvent.pressedMouseButtons == 0 {
-                        model.setDragHovering(false)
-                        model.setDragOut(false)
-                    }
-                    let hoverMargin: CGFloat = (model.expansion == .collapsed || model.expansion == .peek) ? 6 : 14
-                    let hoverRect = model.islandFrame.insetBy(dx: -hoverMargin, dy: -hoverMargin)
-                    model.setHovering(hoverRect.contains(mouseLocation))
-                }
+    /// Non-key panels do not reliably get SwiftUI hover events, particularly during a drag.
+    /// A common-mode timer also samples while AppKit is tracking a menu or a mouse gesture.
+    private func startHoverTracking() {
+        guard hoverTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateHover() }
+        }
+        hoverTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        updateHover()
+    }
+
+    private func updateHover() {
+        #if DEBUG
+        // The UI tour can set hover without a pointer over the island.
+        if debugKeepsPanelsOpen { return }
+        #endif
+        let mouse = NSEvent.mouseLocation
+        let mouseIsUp = NSEvent.pressedMouseButtons == 0
+        for instance in instances {
+            let model = instance.model
+            // A cancelled drag may not notify its destination.
+            if mouseIsUp {
+                if model.isDragHovering { model.setDragHovering(false) }
+                if model.isDraggingOut { model.setDragOut(false) }
             }
+            // Enter on the current surface, not the window's transparent padding; once inside,
+            // hold through a fixed outer buffer. A shrinking peek cannot re-open in its padding.
+            let bounds = model.hoverBounds
+            let hovering = !model.isInvisible && (instance.pointerIsHovering
+                ? bounds.insetBy(dx: -9, dy: -9).contains(mouse)
+                : bounds.contains(mouse))
+            instance.pointerIsHovering = hovering
+            model.setHovering(hovering)
         }
     }
 
     private func resizeWindow(_ instance: Instance) {
-        let window = instance.window
+        guard isShown else { return }
         let frame = instance.model.windowFrame
-        let isGrowing = frame.width >= window.frame.width && frame.height >= window.frame.height
-        if isGrowing {
-            window.setFrame(frame, display: true)
-            fitHostingViewToWindow(instance)
-            window.ignoresMouseEvents = instance.model.isInvisible
-        } else {
-            // Shrink after the closing animation so the content is not clipped mid-spring (the
-            // tour's slow settle into the notch takes longer).
-            DispatchQueue.main.asyncAfter(deadline: .now() + (instance.model.isSettlingGracefully ? 1.5 : 0.45)) { [weak self, weak instance] in
-                guard let self, let instance else { return }
-                instance.window.setFrame(instance.model.windowFrame, display: true)
-                self.fitHostingViewToWindow(instance)
-                instance.window.ignoresMouseEvents = instance.model.isInvisible
-            }
+        let current = instance.window.frame
+        guard frame != current else {
+            instance.cancelShrink()
+            return
         }
+        guard instance.pendingShrink?.frame != frame else { return }
+        instance.cancelShrink()
+
+        // Grow either dimension immediately. Keep excess room in the other dimension until the
+        // closing spring finishes, with the extra space on the side away from the screen edge.
+        let width = max(frame.width, current.width)
+        let height = max(frame.height, current.height)
+        let x: CGFloat
+        switch instance.model.placement {
+        case .notch, .hidden: x = frame.midX - width / 2
+        case .left: x = frame.minX
+        case .right: x = frame.maxX - width
+        }
+        let expandedFrame = CGRect(x: x, y: frame.maxY - height, width: width, height: height)
+        applyFrame(expandedFrame, to: instance)
+        guard expandedFrame != frame else { return }
+
+        let work = DispatchWorkItem { [weak self, weak instance] in
+            guard let self, let instance else { return }
+            instance.pendingShrink = nil
+            self.applyFrame(frame, to: instance)
+        }
+        instance.pendingShrink = (frame, work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (instance.model.isSettlingGracefully ? 1.5 : 0.45), execute: work)
     }
 
-    /// NSHostingView neither autoresizes nor honors edge constraints against its own fitting size,
-    /// so its frame is set by hand after every window resize.
-    private func fitHostingViewToWindow(_ instance: Instance) {
-        guard let containerView = instance.window.contentView else { return }
+    /// The host follows the window, never SwiftUI's fitting size. Let AppKit lay it out normally.
+    private func applyFrame(_ frame: CGRect, to instance: Instance) {
+        let window = instance.window
+        guard frame != window.frame else { return }
+        window.setFrame(frame, display: true)
+        guard let containerView = window.contentView else { return }
         instance.hostingView.frame = containerView.bounds
         instance.hostingView.needsLayout = true
-        instance.hostingView.layoutSubtreeIfNeeded()
     }
 }
 
@@ -1806,36 +1944,23 @@ extension NotchHUDManager {
 
 struct NotchHUDView: View {
     @ObservedObject var model: NotchHUDModel
-    @ObservedObject var companionManager: CompanionManager
+    let companionManager: CompanionManager
+    @ObservedObject var inputs: IslandInputs
 
     private var expansion: NotchHUDExpansion { model.expansion }
     private var notchHeight: CGFloat { model.geometry.notchHeight }
-    /// How far the top corners curve outward into the menu bar, continuing the notch housing.
-    private var topCornerFlare: CGFloat { IslandCorners.topFlare(for: expansion, isSideDrawer: model.placement.isSideDrawer) }
 
-    /// The island's width (its flares included) and height for the state it is in. The open
-    /// panel's capsule row hangs below the surface, outside the outline.
-    private var surfaceWidth: CGFloat { model.width + topCornerFlare * 2 }
-    private var surfaceHeight: CGFloat {
-        switch expansion {
-        case .collapsed: return notchHeight
-        case .full: return model.height
-        default: return model.height
-        }
+    @State private var isNudged = false
+
+    private var glowTone: IslandGlowTone? {
+        IslandGlowTone.tone(voiceState: inputs.voiceState, isAgentWorking: inputs.agentActivityText != nil)
     }
 
     /// The island reshapes on one curve, width and height together; only the slow fold after the
     /// welcome tour differs. Reduce motion makes all of it a fade.
-    @State private var isNudged = false
-
-    private var glowTone: IslandGlowTone? {
-        IslandGlowTone.tone(voiceState: companionManager.voiceState, isAgentWorking: companionManager.agentActivityText != nil)
-    }
-
-    private var widthAnimation: Animation {
+    private var reshapeAnimation: Animation {
         model.isSettlingGracefully ? Motion.graceful.animation : IslandMotion.reshape(reduceMotion: model.reduceMotion)
     }
-    private var heightAnimation: Animation { widthAnimation }
 
     /// Where the island sits in its window: centred at the top under the notch, or against the
     /// screen edge a side drawer hangs from (the window's margin is on the other three sides).
@@ -1853,7 +1978,7 @@ struct NotchHUDView: View {
         IslandSurface(
             expansion: expansion,
             width: model.width,
-            height: surfaceHeight,
+            height: model.surfaceSize.height,
             look: model.look,
             isSideDrawer: model.placement.isSideDrawer,
             drawerSide: model.placement,
@@ -1863,20 +1988,37 @@ struct NotchHUDView: View {
         )
     }
 
+    private var islandHandle: some View {
+        Capsule()
+            .fill(Color.black.opacity(0.7))
+            .overlay {
+                Capsule().fill(Color.white.opacity(0.75))
+                    .frame(width: model.placement.isSideDrawer ? 2 : 36, height: model.placement.isSideDrawer ? 36 : 2)
+            }
+    }
+
     var body: some View {
+        let surface = model.surfaceSize
+        let contour = model.interactionShape
         ZStack(alignment: .top) {
-            // Collapsed the island is the notch itself: black, no shadow, no outline. On a display
-            // without a notch nothing is drawn while collapsed (no fake notch over the menu bar): only
-            // the thin handle below marks where to hover.
-            if expansion != .collapsed || (model.placement == .notch && model.geometry.hasHardwareNotch) {
+            if let handleSize = model.handleSize {
+                islandHandle
+                    .frame(width: handleSize.width, height: handleSize.height)
+                    .contentShape(Capsule())
+                    .onTapGesture { model.islandClicked() }
+                    .padding(.top, model.placement.isSideDrawer ? 0 : IslandInteractionShape.handleTopInset)
+                    .frame(maxHeight: .infinity, alignment: model.placement.isSideDrawer ? .center : .top)
+                    .transition(.opacity)
+            } else if !model.isInvisible {
                 islandBackground
-                    .frame(width: surfaceWidth)
-                    .animation(widthAnimation, value: surfaceWidth)
-                    .frame(height: surfaceHeight)
-                    .animation(heightAnimation, value: surfaceHeight)
-                    // One gesture does both the press (mouse-down scales the island) and the
-                    // click (a release that barely moved): a zero-distance drag beside a tap
-                    // gesture claims the mouse-down on macOS and the tap never fires.
+                    .overlay {
+                        // Keep the glass backdrop untransformed while a tint responds to the press.
+                        Color.black.opacity(model.isPressed && !model.reduceMotion ? 0.16 : 0)
+                            .allowsHitTesting(false)
+                    }
+                    .contentShape(contour)
+                    // One gesture handles both the press and the click; a second gesture would
+                    // fight the zero-distance drag for the mouse-down on macOS.
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { _ in model.setPressed(true) }
@@ -1885,7 +2027,7 @@ struct NotchHUDView: View {
                                 guard abs(value.translation.width) < 6, abs(value.translation.height) < 6 else { return }
                                 if expansion == .compact && model.guideStep != nil { companionManager.stopGuide(); return }
                                 if expansion == .compact && model.isSpeaking { companionManager.stopSpeaking(); return }
-                                if expansion == .compact && companionManager.isAskInFlight && companionManager.agentActivityText == nil {
+                                if expansion == .compact && inputs.isAskInFlight && inputs.agentActivityText == nil {
                                     companionManager.stopAskLane(from: "the island"); return
                                 }
                                 model.islandClicked()
@@ -1912,33 +2054,7 @@ struct NotchHUDView: View {
                     .allowsHitTesting(false)
                     .transition(.opacity)
             case .collapsed:
-                if model.placement == .hidden {
-                    // Shortcuts only: nothing on screen until something happens.
-                    EmptyView()
-                } else if model.placement.isSideDrawer {
-                    // The drawer's handle: a short vertical line against the screen edge.
-                    Capsule()
-                        .fill(Color.black.opacity(0.7))
-                        .frame(width: 6, height: 44)
-                        .overlay(Capsule().fill(Color.white.opacity(0.75)).frame(width: 2, height: 36))
-                        .frame(width: model.width, height: model.height)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                } else if model.geometry.hasHardwareNotch {
-                    // The island is exactly the notch: no lip, no handle. Hovering the notch opens it.
-                    EmptyView()
-                } else {
-                    // The subtle handle line at the top edge of a display without a notch: it sits
-                    // inside the menu bar band (nothing lives in the middle of it), where the notch
-                    // would be, not below it.
-                    Capsule()
-                        .fill(Color.black.opacity(0.7))
-                        .frame(width: 44, height: 6)
-                        .overlay(Capsule().fill(Color.white.opacity(0.75)).frame(width: 36, height: 2))
-                        .padding(.top, 3)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
+                EmptyView()
             case .compact:
                 Group {
                     if model.isShowingCaption, let captionText = model.captionText {
@@ -2019,18 +2135,31 @@ struct NotchHUDView: View {
         .overlay(alignment: .top) {
             if expansion == .compact, glowTone == .working, !model.placement.isSideDrawer {
                 IslandWorkingSweep(reduceMotion: model.reduceMotion)
-                    .frame(width: max(0, surfaceWidth - 44), height: 1.5)
-                    .offset(y: surfaceHeight - 1.5)
+                    .frame(width: max(0, surface.width - 44), height: 1.5)
+                    .offset(y: surface.height - 1.5)
                     .allowsHitTesting(false)
                     .transition(.opacity)
                     .accessibilityHidden(true)
             }
         }
-        .scaleEffect(model.isPressed ? IslandMotion.pressScale(reduceMotion: model.reduceMotion) : 1, anchor: .top)
+        .overlay {
+            Color.white.opacity(isNudged && expansion == .compact ? 0.08 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .frame(width: surface.width, height: surface.height, alignment: .top)
+        // Out-of-contour pixels (including SwiftUI's rendered shadow) must be clear so that
+        // WindowServer routes them to the window underneath, not just to another AppKit view.
+        .clipShape(contour)
+        .contentShape(.interaction, contour)
+        .onDrop(of: IslandDropDelegate.acceptedTypes, delegate: IslandContourDropDelegate(
+            drop: IslandDropDelegate(model: model, shelf: companionManager.notchHUDManager.shelf),
+            contour: contour, size: surface
+        ))
+        .animation(reshapeAnimation, value: surface)
         .animation(Motion.hover, value: model.isPressed)
-        // A new line of activity (the agent's next milestone) bumps the island once.
-        .scaleEffect(isNudged ? 1.035 : 1, anchor: .top)
-        .onChange(of: companionManager.agentActivityText) { _, newValue in
+        // A new agent milestone briefly brightens the strip without scaling its material.
+        .onChange(of: inputs.agentActivityText) { _, newValue in
             guard newValue != nil, expansion == .compact, !model.reduceMotion else { return }
             withAnimation(Motion.SpringSpec(response: 0.24, damping: 0.76).animation) { isNudged = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
@@ -2039,11 +2168,68 @@ struct NotchHUDView: View {
         }
         .padding(.top, model.placement.isSideDrawer ? model.windowMargin : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: islandAlignment)
-        .contentShape(Rectangle())
-        .animation(widthAnimation, value: expansion)
-        .animation(Motion.swap, value: companionManager.voiceState)
-        // The whole island (the notch, the peek, the open panel) takes drops for the shelf.
-        .onDrop(of: IslandDropDelegate.acceptedTypes, delegate: IslandDropDelegate(model: model, shelf: companionManager.notchHUDManager.shelf))
+        .animation(reshapeAnimation, value: expansion)
+        .animation(Motion.swap, value: inputs.voiceState)
+    }
+}
+
+/// Shared by the SwiftUI interaction and clipping modifiers and the AppKit host's hit test.
+private struct IslandInteractionShape: Shape {
+    static let handleTopInset: CGFloat = 3
+
+    var outline: IslandOutlineShape
+    let handleSize: CGSize?
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { outline.animatableData }
+        set { outline.animatableData = newValue }
+    }
+
+    func visibleBounds(in rect: CGRect) -> CGRect {
+        guard let handleSize else { return rect }
+        let y = outline.isSideDrawer ? rect.midY - handleSize.height / 2 : rect.minY + Self.handleTopInset
+        return CGRect(x: rect.midX - handleSize.width / 2, y: y, width: handleSize.width, height: handleSize.height)
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard !rect.isEmpty else { return Path() }
+        if handleSize != nil { return Capsule().path(in: visibleBounds(in: rect)) }
+        return outline.path(in: rect)
+    }
+}
+
+/// SwiftUI can register a rectangular drop target even when interaction uses a custom shape.
+private struct IslandContourDropDelegate: DropDelegate {
+    let drop: IslandDropDelegate
+    let contour: IslandInteractionShape
+    let size: CGSize
+
+    private func contains(_ info: DropInfo) -> Bool {
+        let rect = CGRect(origin: .zero, size: size)
+        return rect.contains(info.location) && contour.path(in: rect).contains(info.location)
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { drop.validateDrop(info: info) }
+    func dropEntered(info: DropInfo) {
+        if contains(info) { drop.dropEntered(info: info) }
+    }
+    func dropExited(info: DropInfo) { drop.dropExited(info: info) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard contains(info) else {
+            drop.dropExited(info: info)
+            return DropProposal(operation: .forbidden)
+        }
+        drop.dropEntered(info: info)
+        return drop.dropUpdated(info: info)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard contains(info) else {
+            drop.dropExited(info: info)
+            return false
+        }
+        return drop.performDrop(info: info)
     }
 }
 
