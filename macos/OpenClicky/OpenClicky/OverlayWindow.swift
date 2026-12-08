@@ -1167,7 +1167,7 @@ struct BlueCursorWaveformView: NSViewRepresentable {
         func observeLevel(from source: CompanionManager?) {
             guard source !== audioSource else { return }
             audioSource = source
-            levelObservation = source?.$currentAudioPowerLevel.sink { [weak self] level in
+            levelObservation = source?.islandInputs.audioLevelBus.$level.sink { [weak self] level in
                 self?.setLevel(level)
             }
         }

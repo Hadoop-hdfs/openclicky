@@ -1047,7 +1047,6 @@ final class NotchHUDManager {
     var debugKeepsPanelsOpen = false
     #endif
     private weak var companionManager: CompanionManager?
-    private let islandInputs = IslandInputs()
     private var isShown = false
     private var isBusy = false
     private var isSpeaking = false
@@ -1485,7 +1484,7 @@ final class NotchHUDManager {
             // The window frame must stay authoritative. An NSHostingView used directly as the
             // content view re-fits the window to SwiftUI's fitting size (the hidden full panel),
             // so it is wrapped in a plain container view that simply fills the window.
-            let hostingView = IslandHitTestHostingView(rootView: NotchHUDView(model: model, companionManager: companionManager, inputs: islandInputs))
+            let hostingView = IslandHitTestHostingView(rootView: NotchHUDView(model: model, companionManager: companionManager, inputs: companionManager.islandInputs))
             hostingView.sizingOptions = []
             let containerView = NSView(frame: NSRect(origin: .zero, size: hudWindow.frame.size))
             hostingView.translatesAutoresizingMaskIntoConstraints = true
@@ -1513,21 +1512,8 @@ final class NotchHUDManager {
         }
     }
 
-    private func observeIslandInputs(from companionManager: CompanionManager) {
-        Publishers.CombineLatest4(companionManager.$voiceState, companionManager.$agentActivityText,
-                                  companionManager.$isAskInFlight, companionManager.$answeringSourceName)
-            .combineLatest(companionManager.$isClickyCursorEnabled, companionManager.$isPreparingDrawing)
-            .sink { [weak inputs = islandInputs] status, cursorEnabled, preparingDrawing in
-                inputs?.update(voiceState: status.0, agentActivityText: status.1, isAskInFlight: status.2,
-                               answeringSourceName: status.3, isClickyCursorEnabled: cursorEnabled,
-                               isPreparingDrawing: preparingDrawing)
-            }
-            .store(in: &busyCancellables)
-    }
-
     private func observeBusyState(of companionManager: CompanionManager) {
         busyCancellables.removeAll()
-        observeIslandInputs(from: companionManager)
         companionManager.$voiceState
             .combineLatest(companionManager.$agentActivityText)
             .map { voiceState, agentActivityText in voiceState != .idle || agentActivityText != nil }
@@ -2589,12 +2575,18 @@ struct NotchComposerTextField: NSViewRepresentable {
 
 /// The pointer's mark, or the current voice-state indicator while busy.
 struct NotchBuddyBadge: View {
-    @ObservedObject var companionManager: CompanionManager
+    let companionManager: CompanionManager
+    @ObservedObject private var inputs: IslandInputs
+
+    init(companionManager: CompanionManager) {
+        self.companionManager = companionManager
+        self._inputs = ObservedObject(wrappedValue: companionManager.islandInputs)
+    }
 
     var body: some View {
-        switch companionManager.voiceState {
+        switch inputs.voiceState {
         case .listening:
-            BlueCursorWaveformView(audioPowerLevel: companionManager.currentAudioPowerLevel)
+            BlueCursorWaveformView(companionManager: companionManager, isActive: true, reduceMotion: false)
         case .processing:
             BlueCursorSpinnerView()
         case .idle, .responding:
