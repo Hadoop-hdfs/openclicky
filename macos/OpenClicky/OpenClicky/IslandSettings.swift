@@ -9,6 +9,7 @@
 //  that need room of their own (Your words, How it writes) open in the window.
 //
 
+import Combine
 import SwiftUI
 
 enum IslandSettingsLayout {
@@ -23,10 +24,99 @@ enum IslandSettingsLayout {
     }
 }
 
+/// The island's settings rows, built once and kept until something they are built from moves.
+///
+/// `SettingsCatalog` makes a view for every row and `SettingsLayout` places them all; doing that
+/// inside `body` built the whole catalog again on every pass — each keystroke in the search box,
+/// each hover, each change of page. Here it is built once, kept while nothing it reads has
+/// changed, and built again when the settings, the companion manager, a plugin that adds rows or
+/// the locale do change; search then filters the rows already in hand.
+@MainActor
+final class IslandSettingsItemCache: ObservableObject {
+    /// The rows that are relevant right now, in the catalog's order.
+    @Published private(set) var relevant: [SettingsItem] = []
+
+    private let settings: DictationSettings
+    private let companionManager: CompanionManager
+    private var cancellables = Set<AnyCancellable>()
+    /// What the kept rows say: a rebuild that lands on the same rows keeps the ones in hand, so
+    /// their views (and anything typed into them) are left alone.
+    private var signature = 0
+    private var cachedQuery: String?
+    private var cachedMatches: [SettingsItem] = []
+
+    init(settings: DictationSettings, companionManager: CompanionManager) {
+        self.settings = settings
+        self.companionManager = companionManager
+        rebuild()
+        observe()
+    }
+
+    /// The rows that match a search, filtered from the kept rows once per query.
+    func matches(for query: String) -> [SettingsItem] {
+        if cachedQuery == query { return cachedMatches }
+        cachedMatches = relevant.filter { $0.matches(query) }
+        cachedQuery = query
+        return cachedMatches
+    }
+
+    private func rebuild() {
+        let items = SettingsCatalog(settings: settings, companionManager: companionManager)
+            .allItems
+            .filter { $0.isRelevant() }
+        let rebuilt = Self.signature(of: items)
+        guard rebuilt != signature else { return }
+        signature = rebuilt
+        cachedQuery = nil
+        cachedMatches = []
+        relevant = items
+    }
+
+    /// Rebuild once the change has landed, and coalesce the bursts: `objectWillChange` says a
+    /// change is coming (the audio level ticks heaps of them during a take), so the rebuild waits
+    /// for the quiet and then reads what the change left behind.
+    private func observe() {
+        let sources: [ObservableObjectPublisher] = [
+            settings.objectWillChange,
+            companionManager.objectWillChange,
+            HandheldPlugin.shared.objectWillChange,
+            FnKeyState.shared.objectWillChange,
+        ]
+        for source in sources {
+            source
+                .debounce(for: .milliseconds(200), scheduler: DispatchQueue.main)
+                .sink { [weak self] in DispatchQueue.main.async { self?.rebuild() } }
+                .store(in: &cancellables)
+        }
+        // The region decides which engines and language rows there are, and some rows read the
+        // defaults (`OpenClickyConfiguration`, the island's components) straight from the store.
+        NotificationCenter.default
+            .publisher(for: NSLocale.currentLocaleDidChangeNotification)
+            .merge(with: NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification))
+            .debounce(for: .milliseconds(200), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.rebuild() } }
+            .store(in: &cancellables)
+    }
+
+    private static func signature(of items: [SettingsItem]) -> Int {
+        var hasher = Hasher()
+        for item in items {
+            hasher.combine(item.id)
+            hasher.combine(item.page)
+            hasher.combine(item.section)
+            hasher.combine(item.title)
+            hasher.combine(item.detail)
+            hasher.combine(item.keywords)
+        }
+        return hasher.finalize()
+    }
+}
+
 struct IslandSettingsView: View {
     @ObservedObject var model: NotchHUDModel
     @ObservedObject var companionManager: CompanionManager
-    @ObservedObject private var settings: DictationSettings
+    /// The catalog, built once instead of on every pass of `body`; it watches the settings itself.
+    @StateObject private var items: IslandSettingsItemCache
     @State private var searchText = ""
     /// The pages opened from rows on the way here (The orb from Dictation), for the back button.
     @State private var trail: [DictationSettingsPage] = []
@@ -34,20 +124,21 @@ struct IslandSettingsView: View {
     init(model: NotchHUDModel, companionManager: CompanionManager) {
         self.model = model
         self.companionManager = companionManager
-        self.settings = companionManager.dictationSettings
+        _items = StateObject(wrappedValue: IslandSettingsItemCache(
+            settings: companionManager.dictationSettings,
+            companionManager: companionManager))
     }
 
     private var page: DictationSettingsPage { model.settingsPage ?? .general }
     private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let relevantItems = SettingsCatalog(settings: settings, companionManager: companionManager).allItems.filter { $0.isRelevant() }
         VStack(spacing: 0) {
             header
             HStack(spacing: 0) {
                 sidebar
                 Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1)
-                content(relevantItems: relevantItems)
+                content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -135,9 +226,9 @@ struct IslandSettingsView: View {
     }
 
     @ViewBuilder
-    private func content(relevantItems: [SettingsItem]) -> some View {
+    private var content: some View {
         if !query.isEmpty {
-            let matches = relevantItems.filter { $0.matches(query) }
+            let matches = items.matches(for: query)
             if matches.isEmpty {
                 Text(L.f("No settings match “{0}”.", query))
                     .font(.system(size: 12.5))
@@ -147,7 +238,7 @@ struct IslandSettingsView: View {
                     .environment(\.settingsSearchQuery, query)
             }
         } else {
-            form(SettingsFormView(groups: SettingsSectionGroup.groups(relevantItems.filter { $0.page == page && $0.showsOnPage }, foldsAdvanced: true), page: page))
+            form(SettingsFormView(groups: SettingsSectionGroup.groups(items.relevant.filter { $0.page == page && $0.showsOnPage }, foldsAdvanced: true), page: page))
                 .id(page)
                 .transition(.opacity.animation(Motion.swap))
         }

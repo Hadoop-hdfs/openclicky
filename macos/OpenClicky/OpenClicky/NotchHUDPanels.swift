@@ -97,11 +97,15 @@ struct NotchBandRow: View {
                         .accessibilityAddTraits(isActive ? .isSelected : [])
                     }
                 }
-                // Settings drop down from the island: the same pages as the window, in place.
-                Button(action: { companionManager.showSettings() }) { Image(systemName: "gearshape.fill") }
-                    .buttonStyle(IslandIconButtonStyle(size: 12, frameScale: 2))
-                    .help(L.t("settings"))
-                    .accessibilityLabel(L.t("settings"))
+                // Settings drop down from the island: the same pages as the window, in place. A
+                // drawer on a screen edge has no island above it to drop them on, and the gear
+                // there would open the window behind the drawer instead, so it is left out.
+                if !model.placement.isSideDrawer {
+                    Button(action: { companionManager.showSettings() }) { Image(systemName: "gearshape.fill") }
+                        .buttonStyle(IslandIconButtonStyle(size: 12, frameScale: 2))
+                        .help(L.t("settings"))
+                        .accessibilityLabel(L.t("settings"))
+                }
                 Button(action: { companionManager.quitWithFarewell() }) { Image(systemName: "power") }
                     .buttonStyle(IslandIconButtonStyle(size: 11, frameScale: 2))
                     .help(L.t("quit openclicky"))
@@ -617,11 +621,17 @@ final class AgentResultPanelManager {
             newPanel.contentView = NSHostingView(rootView: AgentResultView(state: state, companionManager: companionManager, onClose: { [weak self] in self?.hide() }))
             panel = newPanel
         }
-        guard let panel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        // The card belongs on the screen the pointer is on, not on the screen of whichever window
+        // happened to be active.
+        guard let panel else { return }
+        let pointer = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.screens.first else { return }
         let visibleFrame = screen.visibleFrame
         let origin = NSPoint(x: visibleFrame.maxX - panel.frame.width - 20, y: visibleFrame.maxY - panel.frame.height - 12)
         panel.setFrameOrigin(origin)
-        panel.makeKeyAndOrderFront(nil)
+        // Shown without being made key: the card is read and clicked, but the keyboard stays with
+        // whatever you were typing in.
+        panel.orderFront(nil)
         state.isVisible = true
     }
 }
