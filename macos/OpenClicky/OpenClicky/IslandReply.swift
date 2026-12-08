@@ -7,7 +7,8 @@
 //  it arrives, an agent's milestones as steps that tick off and fold away when the answer is in,
 //  and up to three next questions as pills. A spoken question keeps its spoken answer and gets
 //  only the pills. The card leaves on a countdown ring once the answer is in (the pointer on the
-//  island holds it), on its close button, on esc, or when another question is asked.
+//  island holds it), on a click on its body or its close button, on esc, or when another question
+//  is asked.
 //
 
 import AppKit
@@ -47,6 +48,48 @@ struct IslandReplyState: Equatable {
     }
 }
 
+/// The heights of the answer text already measured at a width, with the oldest measurement dropped
+/// past `capacity`, so a body pass over words that have not changed costs one dictionary lookup.
+private final class TextHeightMeasurements {
+    private struct Key: Hashable {
+        let text: String
+        let width: CGFloat
+    }
+
+    private let lock = NSLock()
+    private let capacity: Int
+    private var heights: [Key: CGFloat] = [:]
+    private var order: [Key] = []
+
+    init(capacity: Int) {
+        self.capacity = capacity
+    }
+
+    func height(of text: String, width: CGFloat) -> CGFloat {
+        let key = Key(text: text, width: width)
+        lock.lock()
+        let cached = heights[key]
+        lock.unlock()
+        if let cached { return cached }
+        let measured = Self.measure(text, width: width)
+        lock.lock()
+        if heights.updateValue(measured, forKey: key) == nil {
+            order.append(key)
+            while order.count > capacity { heights[order.removeFirst()] = nil }
+        }
+        lock.unlock()
+        return measured
+    }
+
+    private static func measure(_ text: String, width: CGFloat) -> CGFloat {
+        let bounds = (text as NSString).boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: NSFont.systemFont(ofSize: IslandReplyLayout.textFontSize)])
+        return ceil(bounds.height)
+    }
+}
+
 /// The card's size, worked out from its content so the island can open to it.
 enum IslandReplyLayout {
     static let width: CGFloat = 512
@@ -59,14 +102,27 @@ enum IslandReplyLayout {
     static let pillRowHeight: CGFloat = 26
 
     static var textWidth: CGFloat { width - 2 * sidePadding - 2 * bubblePadding }
+    /// One line of the answer's words, measured the way the whole text is; the bubble's height
+    /// is kept to whole lines of it.
+    static let lineHeight: CGFloat = max(1, ceil((" " as NSString).boundingRect(
+        with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
+        options: [.usesLineFragmentOrigin, .usesFontLeading],
+        attributes: [.font: NSFont.systemFont(ofSize: textFontSize)]).height))
 
+    /// The heights already measured. A streamed answer asks for the same height three or four
+    /// times per token (the card's size, the bubble's frame, what its animation watches); the
+    /// words are laid out once and the answer kept for the last few dozen measurements.
+    private static let measurements = TextHeightMeasurements(capacity: 64)
+
+    /// The height of an answer's words at the card's width, in whole lines: a measurement taken
+    /// mid-line wobbles by a point as the last line fills, and the bubble would twitch with it.
     static func textHeight(_ text: String) -> CGFloat {
         guard !text.isEmpty else { return 0 }
-        let bounds = (text as NSString).boundingRect(
-            with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: NSFont.systemFont(ofSize: textFontSize)])
-        return ceil(bounds.height)
+        let measured = measurements.height(of: text, width: textWidth)
+        // The point of slack keeps a line that measures a hair over its own height from counting
+        // as two.
+        let lines = max(1, Int(((measured - 1) / lineHeight).rounded(.up)))
+        return CGFloat(lines) * lineHeight
     }
 
     /// How many rows the pills need: they wrap when three do not fit on one line.
@@ -111,10 +167,14 @@ final class IslandReplyController {
     private(set) var state: IslandReplyState?
     private var timer: Timer?
     private var remaining: Double = 0
+    /// When the countdown was last read, so a step takes the time that actually passed.
+    private var lastTick: Date?
     private var nextQuestionsTask: Task<Void, Never>?
     /// Bumped by every new question, so a late reply or late next questions land nowhere.
     private var generation = 0
-    static let tick: TimeInterval = 0.1
+    /// How often what is left of the card's time is republished: 2 Hz. The ring animates across
+    /// one step, so it still sweeps smoothly while the state is published far less often.
+    static let tick: TimeInterval = IslandCountdown.step
     static let secondsAfterTheAnswer: Double = 22
     static let secondsForNextQuestionsOnly: Double = 30
 
@@ -220,6 +280,7 @@ final class IslandReplyController {
         nextQuestionsTask = nil
         timer?.invalidate()
         timer = nil
+        lastTick = nil
         guard state != nil else { return }
         state = nil
         publish()
@@ -238,6 +299,7 @@ final class IslandReplyController {
 
     private func startTimer() {
         timer?.invalidate()
+        lastTick = Date()
         timer = Timer.scheduledTimer(withTimeInterval: Self.tick, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tickOnce() }
         }
@@ -245,12 +307,16 @@ final class IslandReplyController {
 
     private func tickOnce() {
         guard var current = state, let hud = companionManager?.notchHUDManager else { return }
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastTick ?? now)
+        lastTick = now
         // The clock runs only while the card is up, nobody is pointing at it, and nothing is being said.
         guard hud.isShowingReply, !hud.isPointerOnPrimaryIsland, companionManager?.voiceState == .idle else { return }
-        remaining -= Self.tick
+        remaining -= elapsed
         if remaining <= 0 { return withdraw() }
         let total = current.showsAnswer ? Self.secondsAfterTheAnswer : Self.secondsForNextQuestionsOnly
         current.fraction = max(0, min(1, remaining / total))
+        guard current.fraction != state?.fraction else { return }
         state = current
         publish()
     }
@@ -319,6 +385,10 @@ struct IslandReplyView: View {
         .padding(.top, 8)
         .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // The body of the card is a way out too. A button, a pill, the ring or a selection inside
+        // it takes its own click first, so only a click that nothing else wanted lands here.
+        .contentShape(Rectangle())
+        .onTapGesture { controller.withdraw() }
         .animation(Motion.settle(reduceMotion: reduceMotion), value: state.visibleSteps)
         .animation(Motion.settle(reduceMotion: reduceMotion), value: state.text.isEmpty)
         .accessibilityElement(children: .contain)

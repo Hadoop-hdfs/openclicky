@@ -5,7 +5,8 @@
 //  One-off cards on the island: something happened that is worth a line and at most one button
 //  (an agent's job finished, with "Open"). They queue, show one at a time, and go away by
 //  themselves on a countdown ring that holds while the pointer is on the card; the ring is also
-//  the button that dismisses the card now. A card yields to the busy strip and comes back.
+//  the button that dismisses the card now, as is a click anywhere on the card's body. A card
+//  yields to the busy strip and comes back.
 //
 
 import AppKit
@@ -81,14 +82,23 @@ struct IslandNoticeState: Equatable {
     static let contentHeight: CGFloat = 58
 }
 
+/// How often a card's countdown republishes what is left of its time: twice a second. The ring
+/// animates across one step, so it still sweeps smoothly while the cards' state is published
+/// far less often than the 10 Hz it used to be.
+enum IslandCountdown {
+    static let step: TimeInterval = 0.5
+}
+
 @MainActor
 final class IslandNoticeCenter {
     private weak var companionManager: CompanionManager?
     private var queue = IslandNoticeQueue()
     private var actions: [String: () -> Void] = [:]
     private var timer: Timer?
+    /// When the countdown was last read, so a step takes the time that actually passed.
+    private var lastTick: Date?
     private var subscriptions: Set<AnyCancellable> = []
-    static let tick: TimeInterval = 0.1
+    static let tick: TimeInterval = IslandCountdown.step
 
     func start(companionManager: CompanionManager) {
         self.companionManager = companionManager
@@ -106,6 +116,7 @@ final class IslandNoticeCenter {
         subscriptions.removeAll()
         timer?.invalidate()
         timer = nil
+        lastTick = nil
         queue.removeAll()
         actions = [:]
         publish()
@@ -133,6 +144,14 @@ final class IslandNoticeCenter {
         publish()
     }
 
+    /// The card's body: a click on it closes that card, once. A control inside the card (its
+    /// button, its ring) may already have closed it, in which case this does nothing and the
+    /// next card keeps its time.
+    func dismiss(_ id: String) {
+        guard queue.current?.id == id else { return }
+        dismiss()
+    }
+
     static func jobFinishedNotice(_ result: OpenClickyAgentResultSummary) -> IslandNotice {
         let finished = result.status == "completed"
         let firstLine = result.text.split(whereSeparator: \.isNewline).first.map(String.init)?.trimmingCharacters(in: .whitespaces)
@@ -157,6 +176,7 @@ final class IslandNoticeCenter {
 
     private func startTimerIfNeeded() {
         guard timer == nil, queue.current != nil else { return }
+        lastTick = Date()
         timer = Timer.scheduledTimer(withTimeInterval: Self.tick, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tickOnce() }
         }
@@ -164,13 +184,17 @@ final class IslandNoticeCenter {
 
     private func tickOnce() {
         guard let hud = companionManager?.notchHUDManager else { return }
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastTick ?? now)
+        lastTick = now
         // Time runs only while the card is actually up (not behind the busy strip) and not held.
         let isShowing = hud.isShowingNotice
-        queue.advance(by: Self.tick, isHeld: !isShowing || hud.isPointerOnPrimaryIsland)
+        queue.advance(by: elapsed, isHeld: !isShowing || hud.isPointerOnPrimaryIsland)
         publish()
         if queue.current == nil {
             timer?.invalidate()
             timer = nil
+            lastTick = nil
         }
     }
 
@@ -218,6 +242,10 @@ struct IslandNoticeView: View {
         .frame(height: IslandNoticeState.contentHeight)
         .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // The body of the card is a way out too: its button and its ring take their own click
+        // first, and one that already closed this card leaves the next card alone.
+        .contentShape(Rectangle())
+        .onTapGesture { center.dismiss(state.notice.id) }
         .accessibilityElement(children: .contain)
     }
 
@@ -250,7 +278,7 @@ struct IslandCountdownRing: View {
                 Circle().trim(from: 0, to: fraction)
                     .stroke(Color.white.opacity(0.8), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .animation(.linear(duration: IslandNoticeCenter.tick), value: fraction)
+                    .animation(.linear(duration: IslandCountdown.step), value: fraction)
                 Image(systemName: "xmark").font(.system(size: 7.5, weight: .bold)).foregroundColor(DS.HUD.text2)
             }
             .frame(width: 20, height: 20)
