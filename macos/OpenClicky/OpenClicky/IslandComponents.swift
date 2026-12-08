@@ -35,6 +35,31 @@ struct IslandContext: Equatable {
     /// How long a landed take keeps its transcript in front.
     static let landedTranscriptWindow: TimeInterval = 8
 
+    /// True while a landed take's words are still in front. The clock's only say in what the island
+    /// shows, so the only part of `now` that equality has to carry (see `==`).
+    private var isLandedTranscriptUp: Bool {
+        guard !isTakeLive, let takeLandedAt else { return false }
+        return now.timeIntervalSince(takeLandedAt) < Self.landedTranscriptWindow
+    }
+
+    /// Equality leaves `now` out: the HUD manager stamps a fresh clock on every emission, so
+    /// comparing it made every context unequal and redrew the island for the clock alone. Its one
+    /// effect, whether a landed take's transcript is still in front, is compared instead, so the
+    /// transcript still ends on time.
+    static func == (lhs: IslandContext, rhs: IslandContext) -> Bool {
+        lhs.isTakeLive == rhs.isTakeLive
+            && lhs.takeLandedAt == rhs.takeLandedAt
+            && lhs.liveTranscript == rhs.liveTranscript
+            && lhs.landedTranscript == rhs.landedTranscript
+            && lhs.agentActivityText == rhs.agentActivityText
+            && lhs.isResultCardUp == rhs.isResultCardUp
+            && lhs.engineCanRun == rhs.engineCanRun
+            && lhs.placement == rhs.placement
+            && lhs.isDragHovering == rhs.isDragHovering
+            && lhs.isMediaPlaying == rhs.isMediaPlaying
+            && lhs.isLandedTranscriptUp == rhs.isLandedTranscriptUp
+    }
+
     /// The component the moment asks for: the shelf while a drag hovers (an explicit act that
     /// outranks everything), the transcript while a take is live or just landed, the agent while
     /// one works or its result card is up, home (where the track is) while music plays, else nothing.

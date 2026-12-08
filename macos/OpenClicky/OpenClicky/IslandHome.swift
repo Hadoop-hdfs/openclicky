@@ -98,6 +98,41 @@ struct IslandHomeLayout: Equatable {
     var height: CGFloat {
         isEmpty ? NotchPanelBody.shortcutsHeight : IslandDash.tileSize + Self.rowTopPadding + Self.rowBottomPadding
     }
+
+    // MARK: - The sizing snapshot
+
+    /// The last read, with the switches it was read from and the mirror state: the island asks for
+    /// `preferredWidth` and `preferredHeight` on every layout pass, and neither should go to
+    /// UserDefaults each time. Cleared when the defaults change (`invalidateCache`) or the mirror
+    /// opens or closes (the read is keyed on that, too).
+    private static var cached: (defaults: ObjectIdentifier, mirrorOpen: Bool, layout: IslandHomeLayout)?
+    private static var defaultsObserver: NSObjectProtocol?
+
+    /// The layout the island's geometry reads: `current` when the switches (or the mirror) have
+    /// moved, the last answer otherwise.
+    static func snapshot(defaults: UserDefaults = .standard, mirrorOpen: Bool) -> IslandHomeLayout {
+        observeDefaults(defaults)
+        if let cached, cached.defaults == ObjectIdentifier(defaults), cached.mirrorOpen == mirrorOpen {
+            return cached.layout
+        }
+        let layout = current(defaults: defaults, mirrorOpen: mirrorOpen)
+        cached = (ObjectIdentifier(defaults), mirrorOpen, layout)
+        return layout
+    }
+
+    /// The switches changed: the next read goes back to UserDefaults. The notification arrives on
+    /// the main thread before the island's own async pass over the changes, so that pass already
+    /// sizes home from the new switches.
+    static func invalidateCache() { cached = nil }
+
+    private static func observeDefaults(_ defaults: UserDefaults) {
+        guard defaultsObserver == nil else { return }
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in invalidateCache() }
+    }
 }
 
 /// Home in the island's slot.
@@ -105,8 +140,10 @@ struct HomeIslandComponent: IslandComponent {
     let id = IslandComponentRegistry.homeID
     let title = L.t("Home")
     let symbolName = "square.grid.2x2"
-    var preferredHeight: CGFloat { IslandHomeLayout.current(mirrorOpen: Self.mirrorIsOpen).height }
-    var preferredWidth: CGFloat? { IslandHomeLayout.current(mirrorOpen: Self.mirrorIsOpen).width }
+    var preferredHeight: CGFloat { Self.layout.height }
+    var preferredWidth: CGFloat? { Self.layout.width }
+    /// From the sizing snapshot, so home's repeated geometry reads do not hit UserDefaults.
+    private static var layout: IslandHomeLayout { IslandHomeLayout.snapshot(mirrorOpen: mirrorIsOpen) }
     /// The island asks on the main actor; the camera's state lives there.
     private static var mirrorIsOpen: Bool { MainActor.assumeIsolated { MirrorCamera.shared.isWanted } }
     func isAvailable(in context: IslandContext) -> Bool { true }
@@ -119,7 +156,7 @@ struct IslandHomeView: View {
     @ObservedObject var model: NotchHUDModel
     @ObservedObject var companionManager: CompanionManager
     @ObservedObject private var mirror = MirrorCamera.shared
-    @State private var layout = IslandHomeLayout.current(mirrorOpen: MirrorCamera.shared.isWanted)
+    @State private var layout = IslandHomeLayout.snapshot(mirrorOpen: MirrorCamera.shared.isWanted)
 
     var body: some View {
         Group {
@@ -151,7 +188,7 @@ struct IslandHomeView: View {
     }
 
     private func followTheSwitches() {
-        let next = IslandHomeLayout.current(mirrorOpen: mirror.isWanted)
+        let next = IslandHomeLayout.snapshot(mirrorOpen: mirror.isWanted)
         if next != layout {
             withAnimation(IslandDash.columnSpring(reduceMotion: model.reduceMotion)) { layout = next }
         }

@@ -32,9 +32,43 @@ struct IslandGlassBackground: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        if #available(macOS 26.0, *), let glass = nsView as? NSGlassEffectView {
-            glass.style = isClear ? .clear : .regular
+        // Only a real change: assigning the style again asks the system to rebuild its glass pass,
+        // which re-filters the backdrop the material samples (the island redraws often).
+        guard #available(macOS 26.0, *), let glass = nsView as? NSGlassEffectView else { return }
+        let style: NSGlassEffectView.Style = isClear ? .clear : .regular
+        if glass.style != style { glass.style = style }
+    }
+}
+
+// MARK: - Outline
+
+/// The island's outline in one concrete shape: the notch's own flare and round bottom, or a drawer
+/// whose corners on the screen side are square. A `Shape` of its own, so nothing is type-erased and
+/// the corners keep animating with the island's reshape.
+struct IslandOutlineShape: Shape {
+    /// A drawer hangs from a screen edge (the notch's top flare is not drawn).
+    var isSideDrawer: Bool
+    /// That edge is the left one, so the square corners are the leading ones.
+    var isLeftDrawer: Bool
+    var bottomCornerRadius: CGFloat
+    var topCornerFlare: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(bottomCornerRadius, topCornerFlare) }
+        set { bottomCornerRadius = newValue.first; topCornerFlare = newValue.second }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard isSideDrawer else {
+            return NotchIslandShape(bottomCornerRadius: bottomCornerRadius, topCornerFlare: topCornerFlare).path(in: rect)
         }
+        return UnevenRoundedRectangle(
+            topLeadingRadius: isLeftDrawer ? 0 : bottomCornerRadius,
+            bottomLeadingRadius: isLeftDrawer ? 0 : bottomCornerRadius,
+            bottomTrailingRadius: isLeftDrawer ? bottomCornerRadius : 0,
+            topTrailingRadius: isLeftDrawer ? bottomCornerRadius : 0,
+            style: .continuous
+        ).path(in: rect)
     }
 }
 
@@ -85,17 +119,28 @@ struct IslandSurface: View {
             }
         }
         .clipShape(outline)
-        // The blur must fade out well inside the window's 16 pt margin: at 14 pt it ran to the
-        // window's edge and was cut off hard there, which read as a translucent box around the
-        // open island on a light page (measured 11–19 % black at the margin, 2026-11-04).
-        .shadow(color: .black.opacity(look.shadowOpacity(isOpen: isOpen)), radius: 5, y: 2)
-        .shadow(color: .black.opacity(expansion == .collapsed ? 0 : 0.35), radius: 2, y: 1)
+        // One shadow pass, not two: the island's silhouette animates every frame, and each pass is
+        // another offscreen render of the whole surface, the glass material included. The blur must
+        // fade out well inside the window's 16 pt margin: at 14 pt it ran to the window's edge and
+        // was cut off hard there, which read as a translucent box around the open island on a light
+        // page (measured 11–19 % black at the margin, 2026-11-04).
+        .shadow(color: .black.opacity(shadowOpacity), radius: shadowRadius, y: 2)
     }
+
+    /// The open panel casts a wider, lighter shadow; the notch's own black surfaces a tighter one.
+    private var shadowOpacity: Double {
+        guard expansion != .collapsed else { return 0 }
+        return isOpen ? look.shadowOpacity(isOpen: true) : 0.35
+    }
+
+    private var shadowRadius: CGFloat { isOpen ? 5 : 2 }
 
     /// The glass, cut to the island's outline. On macOS 26 SwiftUI's own Liquid Glass takes the
     /// outline as its shape: the system composites glass outside any SwiftUI clip, so an
     /// `NSGlassEffectView` under `clipShape` showed as a faint rectangle around the island
-    /// (2026-11-04). Before 26 the frosted material view is clipped like any other view.
+    /// (2026-11-04). Before 26 the frosted material view is clipped like any other view; nothing
+    /// here blurs, scales or re-styles it while the island reshapes, so its backdrop is sampled
+    /// once per size and not re-filtered with every frame of the animation.
     @ViewBuilder private var glass: some View {
         if #available(macOS 26.0, *) {
             Color.clear.glassEffect(look == .glass ? .clear : .regular, in: outline)
@@ -120,18 +165,12 @@ struct IslandSurface: View {
     }
 
     /// The notch outline, or a drawer whose screen-side corners are square.
-    private var outline: AnyShape {
-        if isSideDrawer {
-            let isLeft = drawerSide == .left
-            return AnyShape(UnevenRoundedRectangle(
-                topLeadingRadius: isLeft ? 0 : bottomRadius,
-                bottomLeadingRadius: isLeft ? 0 : bottomRadius,
-                bottomTrailingRadius: isLeft ? bottomRadius : 0,
-                topTrailingRadius: isLeft ? bottomRadius : 0,
-                style: .continuous
-            ))
-        }
-        return AnyShape(NotchIslandShape(bottomCornerRadius: bottomRadius, topCornerFlare: topFlare))
+    private var outline: IslandOutlineShape {
+        IslandOutlineShape(
+            isSideDrawer: isSideDrawer,
+            isLeftDrawer: drawerSide == .left,
+            bottomCornerRadius: bottomRadius,
+            topCornerFlare: topFlare)
     }
 }
 
