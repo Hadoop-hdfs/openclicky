@@ -116,6 +116,38 @@ enum BuddyNavigationMode {
     case pointingAtTarget
 }
 
+/// Invalidate the full-screen view only for the manager state it renders or handles.
+/// Audio samples go straight to the waveform's layers instead.
+@MainActor
+private final class OverlayViewUpdates: ObservableObject {
+    let objectWillChange = ObservableObjectPublisher()
+    let manager: CompanionManager
+    private var observation: AnyCancellable?
+
+    init(manager: CompanionManager) {
+        self.manager = manager
+        observation = Publishers.MergeMany([
+            Self.changes(manager.$voiceState),
+            Self.changes(manager.$isPointerAwake),
+            Self.changes(manager.$isPreparingDrawing),
+            Self.changes(manager.$cursorCaptionText),
+            Self.changes(manager.$cursorCaptionOpacity),
+            Self.changes(manager.$isCursorCaptionVisible),
+            Self.changes(manager.$guideStepUnderWay),
+            Self.changes(manager.$detectedElementScreenLocation),
+            Self.changes(manager.$detectedElementPointToken),
+            Self.changes(manager.$pointerClickToken),
+            Self.changes(manager.$cursorFlightLeg),
+        ]).sink { [weak self] in
+            self?.objectWillChange.send()
+        }
+    }
+
+    private static func changes<Value: Equatable>(_ publisher: Published<Value>.Publisher) -> AnyPublisher<Void, Never> {
+        publisher.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher()
+    }
+}
+
 // SwiftUI view for the blue glowing cursor pointer.
 // Each screen gets its own BlueCursorView. The view checks whether
 // the cursor is currently on THIS screen and only shows the buddy
@@ -125,7 +157,8 @@ enum BuddyNavigationMode {
 struct BlueCursorView: View {
     let screenFrame: CGRect
     let isFirstAppearance: Bool
-    @ObservedObject var companionManager: CompanionManager
+    @StateObject private var updates: OverlayViewUpdates
+    private var companionManager: CompanionManager { updates.manager }
     /// Observed for "reduce animation", so a loop stops the moment it is switched on.
     @ObservedObject private var dictationSettings: DictationSettings
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -140,7 +173,7 @@ struct BlueCursorView: View {
     init(screenFrame: CGRect, isFirstAppearance: Bool, companionManager: CompanionManager) {
         self.screenFrame = screenFrame
         self.isFirstAppearance = isFirstAppearance
-        self.companionManager = companionManager
+        _updates = StateObject(wrappedValue: OverlayViewUpdates(manager: companionManager))
         self.dictationSettings = companionManager.dictationSettings
 
         // Seed the cursor position from the current mouse location so the
@@ -439,7 +472,7 @@ struct BlueCursorView: View {
                         .opacity(reduceMotion ? 0.5 : 0.72 - beat * 0.44)
                 }
                 BlueCursorWaveformView(
-                    audioPowerLevel: companionManager.currentAudioPowerLevel,
+                    companionManager: companionManager,
                     isActive: isListeningHere,
                     reduceMotion: reduceMotion
                 )
@@ -1054,34 +1087,128 @@ struct ArrivalPulse: View {
 
 // MARK: - Blue Cursor Waveform
 
-/// A small blue waveform that replaces the triangle cursor while
-/// the user is holding the push-to-talk shortcut and speaking. `isActive` false stops its clock
-/// (it stays in the view tree while hidden); under Reduce Motion the bars follow the voice but do
-/// not sway by themselves.
-struct BlueCursorWaveformView: View {
-    let audioPowerLevel: CGFloat
-    var isActive = true
-    var reduceMotion = false
+/// The listening bars update without invalidating their SwiftUI host. When hidden they
+/// unsubscribe, and under Reduce Motion they still follow the voice but do not sway.
+struct BlueCursorWaveformView: NSViewRepresentable {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private let companionManager: CompanionManager?
+    private let audioPowerLevel: CGFloat
+    private let isActive: Bool
+    private let reduceMotion: Bool
 
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 36.0, paused: !isActive || reduceMotion)) { timelineContext in
-            HStack(alignment: .center, spacing: 2) {
-                ForEach(0..<CursorWaveform.barProfile.count, id: \.self) { barIndex in
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(DS.Colors.overlayCursorColor)
-                        .frame(
-                            width: 2,
-                            height: CursorWaveform.barHeight(
-                                bar: barIndex,
-                                level: audioPowerLevel,
-                                time: timelineContext.date.timeIntervalSinceReferenceDate,
-                                sways: !reduceMotion
-                            )
-                        )
-                }
+    init(audioPowerLevel: CGFloat, isActive: Bool = true, reduceMotion: Bool = false) {
+        self.audioPowerLevel = audioPowerLevel
+        self.isActive = isActive
+        self.reduceMotion = reduceMotion
+        companionManager = nil
+    }
+
+    init(companionManager: CompanionManager, isActive: Bool, reduceMotion: Bool) {
+        self.companionManager = companionManager
+        self.isActive = isActive
+        self.reduceMotion = reduceMotion
+        audioPowerLevel = 0
+    }
+
+    func makeNSView(context: Context) -> LayerView { LayerView() }
+
+    func updateNSView(_ view: LayerView, context: Context) {
+        view.setSwaying(isActive && !reduceMotion && !systemReduceMotion)
+        view.observeLevel(from: isActive ? companionManager : nil)
+        if companionManager == nil { view.setLevel(audioPowerLevel) }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LayerView, context: Context) -> CGSize? {
+        LayerView.size
+    }
+
+    final class LayerView: NSView {
+        private static let barWidth: CGFloat = 2
+        private static let stride: CGFloat = 4
+        private static let swayKey = "sway"
+        static let size = CGSize(
+            width: CGFloat(CursorWaveform.barProfile.count - 1) * stride + barWidth,
+            height: CursorWaveform.restingHeight + CursorWaveform.reach + CursorWaveform.idleSway
+        )
+
+        private let bars = CursorWaveform.barProfile.map { _ in CALayer() }
+        private weak var audioSource: CompanionManager?
+        private var levelObservation: AnyCancellable?
+        private var shapedLevel: CGFloat?
+        private var isSwaying = false
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            let color = NSColor(DS.Colors.overlayCursorColor).cgColor
+            for bar in bars {
+                bar.backgroundColor = color
+                bar.cornerRadius = Self.barWidth / 2
+                layer?.addSublayer(bar)
             }
-            .shadow(color: DS.Colors.overlayCursorColor.opacity(0.6), radius: 6, x: 0, y: 0)
-            .animation(Motion.levelEase, value: audioPowerLevel)
+            setLevel(0)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (index, bar) in bars.enumerated() {
+                let x = bounds.midX + (CGFloat(index) - CGFloat(bars.count - 1) / 2) * Self.stride
+                bar.position = CGPoint(x: x, y: bounds.midY)
+            }
+            CATransaction.commit()
+        }
+
+        func observeLevel(from source: CompanionManager?) {
+            guard source !== audioSource else { return }
+            audioSource = source
+            levelObservation = source?.$currentAudioPowerLevel.sink { [weak self] level in
+                self?.setLevel(level)
+            }
+        }
+
+        func setLevel(_ level: CGFloat) {
+            let shaped = CursorWaveform.shapedLevel(level)
+            guard shaped != shapedLevel else { return }
+            shapedLevel = shaped
+            let base = CursorWaveform.restingHeight + CursorWaveform.idleSway / 2
+            let travel = shaped * CursorWaveform.reach
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (bar, profile) in zip(bars, CursorWaveform.barProfile) {
+                bar.bounds.size = CGSize(width: Self.barWidth, height: base + travel * profile)
+            }
+            CATransaction.commit()
+        }
+
+        func setSwaying(_ enabled: Bool) {
+            guard enabled != isSwaying else { return }
+            isSwaying = enabled
+            guard enabled else {
+                for bar in bars { bar.removeAnimation(forKey: Self.swayKey) }
+                return
+            }
+
+            // The render server adds the idle motion to the most recent voice-driven height.
+            let sway = CABasicAnimation(keyPath: "bounds.size.height")
+            let amplitude = CursorWaveform.idleSway / 2
+            sway.fromValue = -amplitude
+            sway.toValue = amplitude
+            sway.isAdditive = true
+            sway.duration = .pi / 3.6
+            sway.autoreverses = true
+            sway.repeatCount = .infinity
+            sway.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            let start = CACurrentMediaTime() - sway.duration / 2
+            for (index, bar) in bars.enumerated() {
+                sway.beginTime = bar.convertTime(start, from: nil) - Double(index) * 0.35 / 3.6
+                bar.add(sway, forKey: Self.swayKey)
+            }
         }
     }
 }
