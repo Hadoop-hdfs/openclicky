@@ -84,10 +84,13 @@ struct NotchHUDModelTests {
         #expect(model.compactHeight == 42)   // 34 band + 8 lip
     }
 
-    @Test func sideDrawersStillOpenOnHover() {
+    @Test func sideDrawersStillOpenOnHover() async throws {
         let model = notchModel()
         model.placement = .left
+        model.opensOnRest = true
         model.setHovering(true)
+        #expect(model.expansion == .collapsed)
+        try await Task.sleep(nanoseconds: UInt64((IslandMotion.dwellSeconds + 0.15) * 1_000_000_000))
         #expect(model.expansion == .full)
     }
 
