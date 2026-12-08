@@ -84,6 +84,26 @@ struct NotchHUDModelTests {
         #expect(model.compactHeight == 42)   // 34 band + 8 lip
     }
 
+    @Test func aTabClickOnADwelledPanelKeepsItOpenWhenThePointerFallsOutside() async throws {
+        let model = notchModel()
+        model.opensOnRest = true
+        model.setHovering(true)
+        try await Task.sleep(nanoseconds: UInt64((IslandMotion.dwellSeconds + 0.15) * 1_000_000_000))
+        #expect(model.expansion == .full)
+        #expect(model.isDwellOpen)
+        #expect(!model.isPinnedOpen)
+        // A narrower tab shrinks the island; the pointer is now outside its hover bounds.
+        model.selectComponentFromClick("shortcuts")
+        model.setHovering(false)
+        try await Task.sleep(nanoseconds: 550_000_000)   // past the 400 ms collapse grace period
+        #expect(model.expansion == .full)
+        #expect(model.isPinnedOpen)
+        // A click elsewhere (or Esc) still closes the panel.
+        model.close()
+        #expect(!model.isPinnedOpen)
+        #expect(model.expansion == .collapsed)
+    }
+
     @Test func sideDrawersStillOpenOnHover() async throws {
         let model = notchModel()
         model.placement = .left

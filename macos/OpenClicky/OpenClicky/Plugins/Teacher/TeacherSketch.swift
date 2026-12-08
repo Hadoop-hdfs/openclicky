@@ -329,9 +329,19 @@ struct TeacherSketchLayout: Equatable {
 
     /// A word's estimated size in board units at weight 1 (Noteworthy at the board's base size).
     static let letterWidth: CGFloat = 11
+    /// Full-width CJK glyphs are roughly one em wide (~lineHeight * 0.75), about twice Latin width.
+    static let cjkLetterWidth: CGFloat = 23
     static let lineHeight: CGFloat = 30
     /// Kept around the drawing, in board units.
     static let margin: CGFloat = 10
+
+    static func estimatedTextWidth(for words: String, weight: CGFloat) -> CGFloat {
+        let baseWidth = words.reduce(CGFloat(0)) { total, character in
+            let isCJK = character.unicodeScalars.contains(where: \.isTeacherCJKScalar)
+            return total + (isCJK ? cjkLetterWidth : letterWidth)
+        }
+        return baseWidth * weight
+    }
 
     init(sketch: TeacherSketch, viewSize: CGSize) {
         let bounds = Self.drawingBounds(of: sketch)
@@ -359,7 +369,7 @@ struct TeacherSketchLayout: Equatable {
                 continue
             case .text(let words):
                 guard let anchor = stroke.points.first else { continue }
-                let width = CGFloat(words.count) * letterWidth * stroke.weight
+                let width = estimatedTextWidth(for: words, weight: stroke.weight)
                 let height = lineHeight * stroke.weight
                 include(CGRect(x: stroke.isLeftAligned ? anchor.x : anchor.x - width / 2, y: anchor.y - height / 2, width: width, height: height))
             case .circle(let radius), .arc(let radius, _, _):

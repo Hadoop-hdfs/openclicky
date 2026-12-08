@@ -310,7 +310,7 @@ struct IslandNavigationCapsule: View {
         HStack(spacing: 4) {
             ForEach(components, id: \.id) { component in
                 let isActive = component.id == model.selection.active
-                Button(action: { model.selectComponent(component.id) }) {
+                Button(action: { model.selectComponentFromClick(component.id) }) {
                     Image(systemName: component.symbolName)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(isActive ? DS.HUD.text : DS.HUD.text2)

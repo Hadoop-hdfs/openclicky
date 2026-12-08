@@ -131,6 +131,14 @@ struct TeacherPluginTests {
         #expect(bounds.width >= 100 && bounds.height >= 100)
     }
 
+    @Test func cjkTextEstimatesWiderBoundsThanLatin() throws {
+        let chinese = try #require(TeacherSketchParser.parse("text 200 150 \"我不能画真的3D模型，只能在屏幕上给你画一个手绘的\"").sketch)
+        let latin = try #require(TeacherSketchParser.parse("text 200 150 \"1234567890123456789012345\"").sketch)
+        let chineseBounds = TeacherSketchLayout.drawingBounds(of: chinese)
+        let latinBounds = TeacherSketchLayout.drawingBounds(of: latin)
+        #expect(chineseBounds.width > latinBounds.width * 1.6)
+    }
+
     // MARK: - where the board lands
 
     /// A grid that is empty except where `busy` says, all of one brightness.
@@ -293,6 +301,11 @@ struct TeacherPluginTests {
         let long = TeacherNote.wrappedLines(String(repeating: "word ", count: 400))
         #expect(long.count == TeacherNote.maximumLines && long.last?.hasSuffix("…") == true)
         #expect(TeacherNote.sketch(for: "   ") == nil)
+
+        let chinese = "我不能画真的3D模型，只能在屏幕上给你画一个手绘的示意图来解释。"
+        let chineseLines = TeacherNote.wrappedLines(chinese)
+        #expect(chineseLines.count >= 2)
+        #expect(chineseLines.joined() == chinese)
     }
 
     @Test func leftIsAnOptionNotAWord() throws {

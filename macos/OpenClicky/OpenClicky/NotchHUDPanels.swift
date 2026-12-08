@@ -84,9 +84,9 @@ struct NotchBandRow: View {
                         Button(action: {
                             if isMirror {
                                 MirrorCamera.shared.toggle()
-                                model.selectComponent(nil)
+                                model.selectComponentFromClick(nil)
                             } else {
-                                model.selectComponent(isActive ? nil : toolID)
+                                model.selectComponentFromClick(isActive ? nil : toolID)
                             }
                         }) {
                             Image(systemName: tool.symbolName)

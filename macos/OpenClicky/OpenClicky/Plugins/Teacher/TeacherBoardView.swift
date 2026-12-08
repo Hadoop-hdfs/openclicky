@@ -44,17 +44,22 @@ enum TeacherInkPalette {
     }
 }
 
+extension Unicode.Scalar {
+    /// True when the scalar is in the CJK / full-width ranges that Latin-only handwriting fonts do not cover.
+    var isTeacherCJKScalar: Bool {
+        (0x4E00...0x9FFF).contains(value)
+            || (0x3400...0x4DBF).contains(value)
+            || (0x3000...0x303F).contains(value)
+            || (0xFF00...0xFFEF).contains(value)
+    }
+}
+
 extension String {
     /// True when the text has a Chinese, Japanese or Korean scalar: the ranges CJK fonts draw and
     /// the Latin-only handwriting fonts do not (CJK Unified Ideographs, Extension A, CJK symbols
     /// and punctuation, and the full-width forms).
     var containsCJKScalar: Bool {
-        unicodeScalars.contains { scalar in
-            (0x4E00...0x9FFF).contains(scalar.value)
-                || (0x3400...0x4DBF).contains(scalar.value)
-                || (0x3000...0x303F).contains(scalar.value)
-                || (0xFF00...0xFFEF).contains(scalar.value)
-        }
+        unicodeScalars.contains(where: \.isTeacherCJKScalar)
     }
 }
 
@@ -160,17 +165,21 @@ enum TeacherStrokeRenderer {
         case .text(let words):
             guard let anchor = viewPoints.first else { return }
             let fontSize = layout.fontSize(weight: stroke.weight)
+            let maxWidth = max(canvasSize.width, 1)
+            let maxHeight = max(canvasSize.height, 400)
             let full = graphics.resolve(Text(words).font(TeacherInkPalette.handwritingFont(size: fontSize, for: words)))
-            let fullSize = full.measure(in: CGSize(width: 2000, height: 400))
+            let fullSize = full.measure(in: CGSize(width: maxWidth, height: maxHeight))
             let shownCount = Int((CGFloat(words.count) * progress).rounded(.up))
             let shownText = String(words.prefix(shownCount))
             let shown = graphics.resolve(Text(shownText).font(TeacherInkPalette.handwritingFont(size: fontSize, for: shownText)).foregroundColor(color))
             // Written from the left so the letters already down never move; centred as a whole,
-            // and never past the board's edge (the estimate that sized the board can be short).
-            let wantedLeft = stroke.isLeftAligned ? anchor.x : anchor.x - fullSize.width / 2
-            let left = min(max(wantedLeft, 0), max(canvasSize.width - fullSize.width, 0))
-            let middle = min(max(anchor.y, fullSize.height / 2), canvasSize.height - fullSize.height / 2)
-            graphics.draw(shown, at: CGPoint(x: left, y: middle), anchor: .leading)
+            // wrapped within the board width, and never past the board's edge.
+            let boxWidth = min(ceil(fullSize.width) + 1, maxWidth)
+            let wantedLeft = stroke.isLeftAligned ? anchor.x : anchor.x - boxWidth / 2
+            let left = min(max(wantedLeft, 0), max(canvasSize.width - boxWidth, 0))
+            let top = min(max(anchor.y - fullSize.height / 2, 0), max(canvasSize.height - fullSize.height, 0))
+            let rect = CGRect(x: left, y: top, width: boxWidth, height: max(ceil(fullSize.height) + 1, canvasSize.height - top))
+            graphics.draw(shown, in: rect)
             return
         case .dot:
             guard let centre = viewPoints.first else { return }

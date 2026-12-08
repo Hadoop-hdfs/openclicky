@@ -75,19 +75,56 @@ enum TeacherNote {
         return TeacherSketch(boardWidth: 400, boardHeight: 22 + CGFloat(lines.count) * lineSpacing, strokes: strokes)
     }
 
+    /// Visual width of a string in Latin-character units (CJK / full-width glyphs count as 2).
+    private static func displayWidth(of text: String) -> Int {
+        text.reduce(0) { total, character in
+            total + (character.unicodeScalars.contains(where: \.isTeacherCJKScalar) ? 2 : 1)
+        }
+    }
+
     /// Words wrapped at `charactersPerLine`, one line per sentence break the reply already has;
-    /// past `maximumLines` the last line ends in "…".
+    /// long tokens without spaces (e.g. CJK sentences) wrap by visual width; past `maximumLines`
+    /// the last line ends in "…".
     static func wrappedLines(_ answer: String) -> [String] {
         var lines: [String] = []
         for paragraph in answer.components(separatedBy: .newlines) {
             var current = ""
+            var currentWidth = 0
             for word in paragraph.split(separator: " ") {
-                let candidate = current.isEmpty ? String(word) : current + " " + word
-                if candidate.count > charactersPerLine, !current.isEmpty {
-                    lines.append(current)
-                    current = String(word)
+                let wordText = String(word)
+                let wordWidth = displayWidth(of: wordText)
+                if wordWidth > charactersPerLine {
+                    if !current.isEmpty {
+                        if currentWidth + 1 <= charactersPerLine {
+                            current += " "
+                            currentWidth += 1
+                        } else {
+                            lines.append(current)
+                            current = ""
+                            currentWidth = 0
+                        }
+                    }
+                    for character in wordText {
+                        let charWidth = character.unicodeScalars.contains(where: \.isTeacherCJKScalar) ? 2 : 1
+                        if currentWidth + charWidth > charactersPerLine, !current.isEmpty {
+                            lines.append(current)
+                            current = String(character)
+                            currentWidth = charWidth
+                        } else {
+                            current.append(character)
+                            currentWidth += charWidth
+                        }
+                    }
                 } else {
-                    current = candidate
+                    let addedWidth = current.isEmpty ? wordWidth : 1 + wordWidth
+                    if currentWidth + addedWidth > charactersPerLine, !current.isEmpty {
+                        lines.append(current)
+                        current = wordText
+                        currentWidth = wordWidth
+                    } else {
+                        current = current.isEmpty ? wordText : current + " " + wordText
+                        currentWidth += addedWidth
+                    }
                 }
             }
             if !current.isEmpty { lines.append(current) }

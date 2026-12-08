@@ -340,6 +340,16 @@ final class NotchHUDModel: ObservableObject {
         recomputeSelection()
     }
 
+    /// A click on one of the capsule's or the toolbar's buttons: the flipped component may be
+    /// narrower than the one before, so the island shrinks out from under the pointer. Pinning the
+    /// panel keeps it open instead of collapsing the moment the pointer is left outside.
+    func selectComponentFromClick(_ id: String?) {
+        selectComponent(id)
+        guard expansion == .full, !isSetupInProgress else { return }
+        isPinnedOpen = true
+        reconcile()
+    }
+
     /// The default or the order changed in Settings: pick again.
     func refreshComponentSettings() {
         refreshEnabledComponentIDs()
@@ -523,7 +533,7 @@ final class NotchHUDModel: ObservableObject {
     private var ignoresHoverUntilExit = false
     private var isBusy = false
     /// The user clicked the HUD: stay open until they click elsewhere or close it.
-    private var isPinnedOpen = false
+    private(set) var isPinnedOpen = false
     private var collapseTask: Task<Void, Never>?
 
     init(geometry: NotchGeometry, registry: [any IslandComponent]? = nil, componentSettings: IslandComponentSettings = IslandComponentSettings(defaults: .standard)) {
