@@ -22,6 +22,8 @@ enum SpeechVoiceChoice: String, CaseIterable, Identifiable {
     case gemini
     case polly
     case sarvam
+    case doubao
+    case customOpenAI = "custom_openai"
     case kokoro
     case mac
 
@@ -45,8 +47,16 @@ enum SpeechVoiceChoice: String, CaseIterable, Identifiable {
         case .gemini: return "Google Gemini"
         case .polly: return "Amazon Polly"
         case .sarvam: return "Sarvam"
+        case .doubao: return L.t("Doubao TTS 2.0")
+        case .customOpenAI: return L.t("Custom OpenAI TTS")
         case .kokoro: return "Kokoro (on this Mac)"
         case .mac: return "This Mac"
+        }
+    }
+    var usesCloudDeadline: Bool {
+        switch self {
+        case .account, .openAI, .elevenLabs, .google, .gemini, .polly, .sarvam, .doubao, .customOpenAI: return true
+        case .automatic, .kokoro, .mac: return false
         }
     }
 
@@ -54,7 +64,7 @@ enum SpeechVoiceChoice: String, CaseIterable, Identifiable {
     /// ElevenLabs voice (FlowsXR's grant pays for it, with a generous monthly allowance), then Kokoro
     /// if someone downloaded it, then this Mac. Gemini comes last of the keys: its voice takes about
     /// four seconds a sentence.
-    static let automaticOrder: [SpeechVoiceChoice] = [.openAI, .elevenLabs, .google, .polly, .sarvam, .gemini, .account, .kokoro, .mac]
+    static let automaticOrder: [SpeechVoiceChoice] = [.openAI, .elevenLabs, .google, .polly, .sarvam, .gemini, .doubao, .customOpenAI, .account, .kokoro, .mac]
 
     /// Whether this voice can speak right now in `languageCode` with these settings.
     static func canSpeak(_ choice: SpeechVoiceChoice, settings: OpenClickyShellSettings, hasAccount: Bool,
@@ -70,6 +80,8 @@ enum SpeechVoiceChoice: String, CaseIterable, Identifiable {
         case .polly:
             return AWSCredentials(stored: settings.amazonPollyCredentials) != nil && CloudVoiceRequests.pollyVoice(forLanguage: languageCode) != nil
         case .sarvam: return has(settings.sarvamKey) && SarvamSpeechClient.speechLanguageCode(forReplyLanguage: languageCode) != nil
+        case .doubao: return has(settings.doubaoTtsApiKey) && has(settings.doubaoTtsSpeaker)
+        case .customOpenAI: return has(settings.customTtsBaseUrl) && has(settings.customTtsModel) && has(settings.customTtsVoice)
         case .kokoro: return kokoroInstalled && KokoroVoice.speaker(forLanguage: languageCode, picked: nil) != nil
         case .mac: return true
         }
@@ -397,6 +409,10 @@ enum CloudVoiceSpeaker {
         case .sarvam:
             guard let languageCode = SarvamSpeechClient.speechLanguageCode(forReplyLanguage: languageCode) else { throw CloudVoiceError.unreadable("Sarvam") }
             return try await SarvamSpeechClient(key: key(settings.sarvamKey, "Sarvam")).speech(text: text, languageCode: languageCode)
+        case .doubao:
+            return try await DoubaoTTSClient.fetchAudio(text: text, config: settings, session: session)
+        case .customOpenAI:
+            return try await CustomOpenAITTSClient.fetchAudio(text: text, config: settings, session: session)
         case .kokoro:
             return try await KokoroVoice.shared.audio(for: text, languageCode: languageCode)
         case .mac, .automatic, .account:

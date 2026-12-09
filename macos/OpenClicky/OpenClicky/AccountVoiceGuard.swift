@@ -106,7 +106,9 @@ final class AnswerVoiceSession {
 
     /// `fetchAccountAudio` is only used when `speaksWithAccountVoice`; otherwise every piece goes to
     /// `fetchFallbackAudio`, which is then simply the voice that speaks.
+    private let usesCloudDeadline: Bool
     init(speaksWithAccountVoice: Bool,
+         usesCloudDeadline: Bool = false,
          fetchAccountAudio: @escaping (String) async throws -> SpokenAudio,
          fetchFallbackAudio: @escaping (String) async throws -> SpokenAudio,
          deadlineSeconds: @escaping (Int) -> TimeInterval = AccountVoiceDeadline.seconds(forPieceNumber:),
@@ -115,6 +117,7 @@ final class AnswerVoiceSession {
          onAnswerOnTime: @escaping () -> Void = {},
          onTroubledAnswer: @escaping () -> Void = {}) {
         self.speaksWithAccountVoice = speaksWithAccountVoice
+        self.usesCloudDeadline = usesCloudDeadline || speaksWithAccountVoice
         self.fetchAccountAudio = fetchAccountAudio
         self.fetchFallbackAudio = fetchFallbackAudio
         self.deadlineSeconds = deadlineSeconds
@@ -123,13 +126,12 @@ final class AnswerVoiceSession {
         self.onAnswerOnTime = onAnswerOnTime
         self.onTroubledAnswer = onTroubledAnswer
     }
-
     /// The free voice's pieces may stream: the account fetch returns once a piece's first audio is
     /// in, so the deadline counts to the first sound.
     func audio(for pieceText: String) async throws -> SpokenAudio {
         let pieceNumber = nextPieceNumber
         nextPieceNumber += 1
-        guard speaksWithAccountVoice, !hasFallenBack else { return try await fetchFallbackAudio(pieceText) }
+        guard usesCloudDeadline, !hasFallenBack else { return try await fetchFallbackAudio(pieceText) }
 
         let deadline = deadlineSeconds(pieceNumber)
         let startedAt = Date()
@@ -145,7 +147,7 @@ final class AnswerVoiceSession {
                 await audioData.discard()
                 return try await fetchFallbackAudio(pieceText)
             }
-            if pieceNumber == 0 {
+            if pieceNumber == 0, speaksWithAccountVoice {
                 onFirstAccountAudio(Date().timeIntervalSince(startedAt))
                 onAnswerOnTime()
             }
@@ -164,8 +166,10 @@ final class AnswerVoiceSession {
     private func fallBack(because trouble: AccountTrouble) {
         guard !hasFallenBack else { return }
         hasFallenBack = true
-        onAccountTrouble(trouble)
-        onTroubledAnswer()
+        if speaksWithAccountVoice {
+            onAccountTrouble(trouble)
+            onTroubledAnswer()
+        }
     }
 
     /// The account fetch raced against the deadline and against another piece falling back; the

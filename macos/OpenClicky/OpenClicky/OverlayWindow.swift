@@ -138,6 +138,13 @@ private final class OverlayViewUpdates: ObservableObject {
             Self.changes(manager.$detectedElementPointToken),
             Self.changes(manager.$pointerClickToken),
             Self.changes(manager.$cursorFlightLeg),
+            Self.changes(manager.$agentActivityText),
+            Self.changes(manager.notchHUDManager.agentSessions.$liveIDs),
+            Self.changes(manager.dictationSettings.$reduceAnimation),
+            Self.changes(manager.dictationSettings.$cursorIdleColorHex),
+            Self.changes(manager.dictationSettings.$cursorIdleColorChoice),
+            Self.changes(manager.dictationSettings.$cursorStateColorEnabled),
+            Self.changes(manager.dictationSettings.$cursorAgentBadgeEnabled),
         ]).sink { [weak self] in
             self?.objectWillChange.send()
         }
@@ -159,13 +166,65 @@ struct BlueCursorView: View {
     let isFirstAppearance: Bool
     @StateObject private var updates: OverlayViewUpdates
     private var companionManager: CompanionManager { updates.manager }
-    /// Observed for "reduce animation", so a loop stops the moment it is switched on.
-    @ObservedObject private var dictationSettings: DictationSettings
+    /// Relevant properties (including `reduceAnimation`) are observed via `OverlayViewUpdates`.
+    private let dictationSettings: DictationSettings
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     /// Reduce Motion, from macOS or from OpenClicky's own setting: flights go straight and keep
     /// their size, and nothing loops.
     private var reduceMotion: Bool { systemReduceMotion || dictationSettings.reduceAnimation }
+    private var liveSessionCount: Int { companionManager.notchHUDManager.agentSessions.liveIDs.count }
+    private var agentBadgeCount: Int {
+        CursorAppearanceResolver.agentBadgeCount(agentActivityText: companionManager.agentActivityText, liveSessionCount: liveSessionCount)
+    }
+    private var resolvedCursorColorHex: String {
+        CursorAppearanceResolver.validHexOrFallback(CursorAppearanceResolver.resolveColor(
+            voiceState: companionManager.voiceState,
+            isAgentWorking: agentBadgeCount > 0,
+            idleColorHex: dictationSettings.cursorIdleColorHex,
+            stateColorEnabled: dictationSettings.cursorStateColorEnabled
+        ))
+    }
+    private var cursorColor: Color { Color(hexString: resolvedCursorColorHex) }
+    private var agentBadgePosition: CGPoint {
+        let marginX: CGFloat = 16
+        let marginY: CGFloat = 14
+        let maxX = max(marginX, screenFrame.width - marginX)
+        let maxY = max(marginY, screenFrame.height - marginY)
+        let rawX = cursorPosition.x + 17 <= maxX ? cursorPosition.x + 17 : cursorPosition.x - 17
+        let rawY = cursorPosition.y + 15 <= maxY ? cursorPosition.y + 15 : cursorPosition.y - 15
+        return CGPoint(
+            x: min(max(rawX, marginX), maxX),
+            y: min(max(rawY, marginY), maxY)
+        )
+    }
+    @ViewBuilder
+    private var agentBadge: some View {
+        if buddyIsVisibleOnThisScreen && presenceAllowsPointer && dictationSettings.cursorAgentBadgeEnabled && agentBadgeCount > 0 {
+            Text("\(agentBadgeCount)")
+                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(cursorColor.opacity(0.92)))
+                .overlay(Capsule().stroke(.white.opacity(0.55), lineWidth: 0.7))
+                .shadow(color: cursorColor.opacity(0.5), radius: 4)
+                .fixedSize()
+                .opacity(cursorOpacity)
+                .position(agentBadgePosition)
+                .animation(
+                    buddyNavigationMode == .followingCursor
+                        ? Motion.pointerFollow(reduceMotion: reduceMotion)
+                        : nil,
+                    value: cursorPosition
+                )
+                .animation(reduceMotion ? Motion.fade : Motion.swap, value: resolvedCursorColorHex)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+
 
     @State private var cursorPosition: CGPoint
     @State private var isCursorOnThisScreen: Bool
@@ -272,8 +331,8 @@ struct BlueCursorView: View {
                     .padding(.vertical, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(DS.Colors.overlayCursorColor)
-                            .shadow(color: DS.Colors.overlayCursorColor.opacity(0.5), radius: 6, x: 0, y: 0)
+                            .fill(cursorColor)
+                            .shadow(color: cursorColor.opacity(0.5), radius: 6, x: 0, y: 0)
                     )
                     .fixedSize()
                     .overlay(
@@ -304,8 +363,8 @@ struct BlueCursorView: View {
                     .padding(.vertical, 5)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(DS.Colors.overlayCursorColor)
-                            .shadow(color: DS.Colors.overlayCursorColor.opacity(0.5), radius: 6, x: 0, y: 0)
+                            .fill(cursorColor)
+                            .shadow(color: cursorColor.opacity(0.5), radius: 6, x: 0, y: 0)
                     )
                     .fixedSize(horizontal: false, vertical: true)
                     .overlay(
@@ -366,9 +425,9 @@ struct BlueCursorView: View {
                     .padding(.vertical, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(DS.Colors.overlayCursorColor)
+                            .fill(cursorColor)
                             .shadow(
-                                color: DS.Colors.overlayCursorColor.opacity(0.5 + (1.0 - navigationBubbleScale) * 1.0),
+                                color: cursorColor.opacity(0.5 + (1.0 - navigationBubbleScale) * 1.0),
                                 radius: 6 + (1.0 - navigationBubbleScale) * 16,
                                 x: 0, y: 0
                             )
@@ -395,7 +454,8 @@ struct BlueCursorView: View {
             if let flightStreak {
                 TravelStreakView(
                     points: CursorTravelStreak.points(on: flightStreak.path, atProgress: flightStreak.progress),
-                    opacity: CursorTravelStreak.opacity(atProgress: flightStreak.progress)
+                    opacity: CursorTravelStreak.opacity(atProgress: flightStreak.progress),
+                    color: cursorColor
                 )
                 .allowsHitTesting(false)
             }
@@ -413,7 +473,7 @@ struct BlueCursorView: View {
             LoopingPhase(isRunning: holdGlowIsOn, beat: Motion.haloBeat) { breath in
                 LoopingPhase(isRunning: bobIsOn, beat: Motion.bobBeat) { bob in
                     Triangle()
-                        .fill(DS.Colors.overlayCursorColor)
+                        .fill(cursorColor)
                         .frame(width: 16, height: 16)
                         .rotationEffect(.degrees(triangleRotationDegrees))
                         .animation(
@@ -421,7 +481,7 @@ struct BlueCursorView: View {
                             value: triangleRotationDegrees
                         )
                         .shadow(
-                            color: DS.Colors.overlayCursorColor,
+                            color: cursorColor,
                             radius: CursorFlightPath.glowRadius(forScale: buddyFlightScale) + holdGlowExtra + breath * 6,
                             x: 0, y: 0
                         )
@@ -443,18 +503,21 @@ struct BlueCursorView: View {
                     : nil,
                 value: cursorPosition
             )
-            .animation(Motion.swap, value: companionManager.voiceState)
+            .animation(reduceMotion ? Motion.fade : Motion.swap, value: companionManager.voiceState)
+            .animation(reduceMotion ? Motion.fade : Motion.swap, value: resolvedCursorColorHex)
             .animation(companionManager.isPointerAwake ? Motion.swap : Motion.slowExit, value: companionManager.isPointerAwake)
 
             // A ring where the pointer's tip is, once, when it reaches what it points at. The
             // pointer sits 8 pt right and 12 pt below that place.
-            ArrivalPulse(token: arrivalToken, reduceMotion: reduceMotion)
+            ArrivalPulse(token: arrivalToken, reduceMotion: reduceMotion, color: cursorColor)
                 .position(x: cursorPosition.x - 8, y: cursorPosition.y - 12)
                 .allowsHitTesting(false)
+            agentBadge
+
 
             // The Settings tour's "click": the pointer sits 8 pt right and 12 pt below what it points at.
             Circle()
-                .stroke(DS.Colors.overlayCursorColor, lineWidth: 2.5)
+                .stroke(cursorColor, lineWidth: 2.5)
                 .frame(width: 34, height: 34)
                 .scaleEffect(clickRippleScale)
                 .opacity(buddyIsVisibleOnThisScreen ? clickRippleOpacity : 0)
@@ -466,7 +529,7 @@ struct BlueCursorView: View {
             ZStack {
                 LoopingPhase(isRunning: isListeningHere && !reduceMotion, beat: Motion.haloBeat) { beat in
                     Circle()
-                        .fill(DS.Colors.overlayCursorColor.opacity(0.22))
+                        .fill(cursorColor.opacity(0.22))
                         .frame(width: 28, height: 28)
                         .scaleEffect(1 + beat * 0.16)
                         .opacity(reduceMotion ? 0.5 : 0.72 - beat * 0.44)
@@ -474,25 +537,28 @@ struct BlueCursorView: View {
                 BlueCursorWaveformView(
                     companionManager: companionManager,
                     isActive: isListeningHere,
-                    reduceMotion: reduceMotion
+                    reduceMotion: reduceMotion,
+                    color: cursorColor
                 )
             }
             .opacity(isListeningHere ? cursorOpacity : 0)
             .position(cursorPosition)
             .animation(Motion.pointerFollow(reduceMotion: reduceMotion), value: cursorPosition)
-            .animation(Motion.swap, value: companionManager.voiceState)
+            .animation(reduceMotion ? Motion.fade : Motion.swap, value: companionManager.voiceState)
+            .animation(reduceMotion ? Motion.fade : Motion.swap, value: resolvedCursorColorHex)
 
             // Three dots taking turns — shown while the AI is processing (transcription, the
             // answer, waiting for the voice). They draw together into the pointer when it is done.
-            CursorThinkingDotsView(isActive: isThinkingHere && !isSketchingHere, reduceMotion: reduceMotion)
+            CursorThinkingDotsView(isActive: isThinkingHere && !isSketchingHere, reduceMotion: reduceMotion, color: cursorColor)
                 .opacity(isThinkingHere && !isSketchingHere ? cursorOpacity : 0)
                 .position(cursorPosition)
                 .animation(Motion.pointerFollow(reduceMotion: reduceMotion), value: cursorPosition)
-                .animation(Motion.swap, value: companionManager.voiceState)
+                .animation(reduceMotion ? Motion.fade : Motion.swap, value: companionManager.voiceState)
+            .animation(reduceMotion ? Motion.fade : Motion.swap, value: resolvedCursorColorHex)
 
             // A pencil sketching — in place of the dots while a drawing is on its way, so the
             // wait for its first line reads as "it is being drawn" and not as nothing happening.
-            CursorSketchingView(isActive: isSketchingHere, reduceMotion: reduceMotion)
+            CursorSketchingView(isActive: isSketchingHere, reduceMotion: reduceMotion, color: cursorColor)
                 .opacity(isSketchingHere ? cursorOpacity : 0)
                 .position(cursorPosition)
                 .animation(Motion.pointerFollow(reduceMotion: reduceMotion), value: cursorPosition)
@@ -1036,6 +1102,12 @@ struct LoopingPhase<Content: View>: View {
 struct TravelStreakView: View {
     let points: [CGPoint]
     let opacity: Double
+    let color: Color
+    init(points: [CGPoint], opacity: Double, color: Color = DS.Colors.overlayCursorColor) {
+        self.points = points
+        self.opacity = opacity
+        self.color = color
+    }
 
     var body: some View {
         ZStack {
@@ -1046,7 +1118,7 @@ struct TravelStreakView: View {
                     path.addLine(to: points[index + 1])
                 }
                 .stroke(
-                    DS.Colors.overlayCursorColor.opacity(opacity * share),
+                    color.opacity(opacity * share),
                     style: StrokeStyle(lineWidth: 1.5 + 3.5 * share, lineCap: .round)
                 )
             }
@@ -1063,13 +1135,14 @@ struct TravelStreakView: View {
 struct ArrivalPulse: View {
     let token: Int
     let reduceMotion: Bool
+    let color: Color
 
     @State private var scale: CGFloat = 0.5
     @State private var opacity: Double = 0
 
     var body: some View {
         Circle()
-            .stroke(DS.Colors.overlayCursorColor, lineWidth: 1.5)
+            .stroke(color, lineWidth: 1.5)
             .frame(width: 26, height: 26)
             .scaleEffect(scale)
             .opacity(opacity)
@@ -1083,6 +1156,7 @@ struct ArrivalPulse: View {
                 }
             }
     }
+
 }
 
 // MARK: - Blue Cursor Waveform
@@ -1090,29 +1164,33 @@ struct ArrivalPulse: View {
 /// The listening bars update without invalidating their SwiftUI host. When hidden they
 /// unsubscribe, and under Reduce Motion they still follow the voice but do not sway.
 struct BlueCursorWaveformView: NSViewRepresentable {
+    let color: Color
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private let companionManager: CompanionManager?
     private let audioPowerLevel: CGFloat
     private let isActive: Bool
     private let reduceMotion: Bool
 
-    init(audioPowerLevel: CGFloat, isActive: Bool = true, reduceMotion: Bool = false) {
+    init(audioPowerLevel: CGFloat, isActive: Bool = true, reduceMotion: Bool = false, color: Color = DS.Colors.overlayCursorColor) {
+        self.color = color
         self.audioPowerLevel = audioPowerLevel
         self.isActive = isActive
         self.reduceMotion = reduceMotion
         companionManager = nil
     }
 
-    init(companionManager: CompanionManager, isActive: Bool, reduceMotion: Bool) {
+    init(companionManager: CompanionManager, isActive: Bool, reduceMotion: Bool, color: Color = DS.Colors.overlayCursorColor) {
         self.companionManager = companionManager
         self.isActive = isActive
         self.reduceMotion = reduceMotion
+        self.color = color
         audioPowerLevel = 0
     }
 
-    func makeNSView(context: Context) -> LayerView { LayerView() }
+    func makeNSView(context: Context) -> LayerView { LayerView(color: color) }
 
     func updateNSView(_ view: LayerView, context: Context) {
+        view.setColor(color)
         view.setSwaying(isActive && !reduceMotion && !systemReduceMotion)
         view.observeLevel(from: isActive ? companionManager : nil)
         if companionManager == nil { view.setLevel(audioPowerLevel) }
@@ -1137,16 +1215,28 @@ struct BlueCursorWaveformView: NSViewRepresentable {
         private var shapedLevel: CGFloat?
         private var isSwaying = false
 
-        override init(frame: NSRect) {
-            super.init(frame: frame)
+        private var cursorColor: NSColor
+
+        init(color: Color) {
+            cursorColor = NSColor(color)
+            super.init(frame: .zero)
             wantsLayer = true
-            let color = NSColor(DS.Colors.overlayCursorColor).cgColor
             for bar in bars {
-                bar.backgroundColor = color
+                bar.backgroundColor = cursorColor.cgColor
                 bar.cornerRadius = Self.barWidth / 2
                 layer?.addSublayer(bar)
             }
             setLevel(0)
+        }
+
+        func setColor(_ color: Color) {
+            let next = NSColor(color)
+            guard next != cursorColor else { return }
+            cursorColor = next
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for bar in bars { bar.backgroundColor = cursorColor.cgColor }
+            CATransaction.commit()
         }
 
         required init?(coder: NSCoder) { nil }
@@ -1221,6 +1311,12 @@ struct BlueCursorWaveformView: NSViewRepresentable {
 struct CursorThinkingDotsView: View {
     let isActive: Bool
     let reduceMotion: Bool
+    let color: Color
+    init(isActive: Bool, reduceMotion: Bool, color: Color = DS.Colors.overlayCursorColor) {
+        self.isActive = isActive
+        self.reduceMotion = reduceMotion
+        self.color = color
+    }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isActive || reduceMotion)) { timelineContext in
@@ -1229,13 +1325,13 @@ struct CursorThinkingDotsView: View {
                 ForEach(0..<CursorThinkingDots.count, id: \.self) { dot in
                     let brightness = reduceMotion ? 1 : CursorThinkingDots.brightness(dot: dot, time: time)
                     Circle()
-                        .fill(DS.Colors.overlayCursorColor)
+                        .fill(color)
                         .frame(width: 4.5, height: 4.5)
                         .scaleEffect(0.82 + 0.18 * brightness)
                         .opacity(reduceMotion ? 1 : CursorThinkingDots.opacity(dot: dot, time: time))
                 }
             }
-            .shadow(color: DS.Colors.overlayCursorColor.opacity(0.6), radius: 6, x: 0, y: 0)
+            .shadow(color: color.opacity(0.6), radius: 6, x: 0, y: 0)
             .animation(Motion.swap, value: isActive)
         }
     }
@@ -1249,6 +1345,12 @@ struct CursorThinkingDotsView: View {
 struct CursorSketchingView: View {
     let isActive: Bool
     let reduceMotion: Bool
+    let color: Color
+    init(isActive: Bool, reduceMotion: Bool, color: Color = DS.Colors.overlayCursorColor) {
+        self.isActive = isActive
+        self.reduceMotion = reduceMotion
+        self.color = color
+    }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isActive || reduceMotion)) { timelineContext in
@@ -1262,17 +1364,17 @@ struct CursorSketchingView: View {
                     for step in 1...steps { path.addLine(to: CursorSketching.point(at: Double(step) / Double(steps))) }
                 }
                 .trim(from: 0, to: progress)
-                .stroke(DS.Colors.overlayCursorColor, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                .stroke(color, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
                 .opacity(reduceMotion ? 1 : CursorSketching.inkOpacity(time: time))
                 // The pencil symbol's point is at its lower left: that corner rides the stroke's end.
                 Image(systemName: "pencil")
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(DS.Colors.overlayCursorColor)
+                    .foregroundStyle(color)
                     .frame(width: 18, height: 18)
                     .offset(x: tip.x, y: tip.y - 18)
             }
             .frame(width: CursorSketching.size.width, height: CursorSketching.size.height, alignment: .topLeading)
-            .shadow(color: DS.Colors.overlayCursorColor.opacity(0.6), radius: 6, x: 0, y: 0)
+            .shadow(color: color.opacity(0.6), radius: 6, x: 0, y: 0)
         }
         .accessibilityHidden(true)
     }

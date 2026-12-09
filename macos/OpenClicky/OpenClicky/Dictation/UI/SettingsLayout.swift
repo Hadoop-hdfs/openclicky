@@ -49,10 +49,11 @@ enum SettingsLayout {
 
     private static let clickyGroups: [Group] = [
         Group(page: .clicky, title: "", itemIDs: ["keyboard.talk", "clicky.speechVoice", "clicky.language", "clicky.screenLanguage", "clicky.answerSource", "clicky.drawToExplain", "clicky.nextQuestions", "clicky.suggestTasks"]),
+        Group(page: .clicky, title: L.t("Expressive Chinese TTS"), itemIDs: ["clicky.doubaoTTS", "clicky.customOpenAITTS"]),
         Group(page: .clicky, title: L.t("Hands-free"), itemIDs: [
             "clicky.fastVoice", "clicky.realtimeProvider", "clicky.fastVoiceNeedsKey", "clicky.alwaysListening",
         ]),
-        Group(page: .clicky, title: L.t("Pointer"), itemIDs: ["clicky.pointer"]),
+        Group(page: .clicky, title: L.t("Pointer"), itemIDs: ["clicky.pointer", "clicky.cursorIdleColor", "clicky.cursorStateColor", "clicky.cursorAgentBadge"]),
         Group(page: .clicky, title: L.t("Context & Limits"), itemIDs: [
             "clicky.historyTurns", "clicky.maxOutputTokens", "clicky.maxInputChars",
             "clicky.soulPersona", "clicky.sendScreenshots", "clicky.compactPrompt",

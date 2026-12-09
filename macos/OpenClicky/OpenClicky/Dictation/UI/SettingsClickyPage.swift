@@ -89,6 +89,25 @@ extension SettingsCatalog {
                            "指针", "光标", "可见", "隐藏", "总是", "鼠标移动", "摇一摇"],
                 view: AnyView(PointerShowsRow(companionManager: companionManager))),
             SettingsItem(
+                id: "clicky.cursorIdleColor",
+                title: L.t("Idle cursor color"), detail: L.t("The cursor colour when Clicky is idle."),
+                keywords: ["cursor", "pointer", "color", "colour", "hex", "光标", "指针", "颜色"],
+                view: AnyView(CursorIdleColorRow(settings: settings))),
+            SettingsItem(
+                id: "clicky.cursorStateColor",
+                title: L.t("Color cursor by state"), detail: L.t("Use a different cursor color while listening, thinking, speaking, or working in the background."),
+                keywords: ["cursor", "pointer", "state", "color", "listening", "thinking", "speaking", "光标", "状态颜色"],
+                view: AnyView(SettingsRow(title: L.t("Color cursor by state"), detail: L.t("Use a different cursor color while listening, thinking, speaking, or working in the background.")) {
+                    SettingsToggle(settings: settings, keyPath: \.cursorStateColorEnabled)
+                })),
+            SettingsItem(
+                id: "clicky.cursorAgentBadge",
+                title: L.t("Show background task badge on cursor"), detail: L.t("Show the number of active agent tasks beside the cursor."),
+                keywords: ["cursor", "pointer", "agent", "task", "badge", "光标", "指针", "代理", "任务", "徽标"],
+                view: AnyView(SettingsRow(title: L.t("Show background task badge on cursor"), detail: L.t("Show the number of active agent tasks beside the cursor.")) {
+                    SettingsToggle(settings: settings, keyPath: \.cursorAgentBadgeEnabled)
+                })),
+            SettingsItem(
                 id: "clicky.agentMode",
                 title: L.t("Agent mode"), detail: L.t("Clicky can hand work to Codex."),
                 keywords: ["agent", "codex", "tasks", "automation", "代理", "任务", "自动化"],
@@ -129,6 +148,16 @@ extension SettingsCatalog {
                            "mac voice", "premium voice", "siri", "credits", "allowance", "left",
                            "声音", "语音", "朗读", "离线", "本机", "免费"],
                 view: AnyView(SpeechVoiceRows(openKeysPage: { [companionManager] in companionManager.showSettings(.account) }))),
+            SettingsItem(
+                id: "clicky.doubaoTTS",
+                title: L.t("Doubao TTS 2.0"), detail: L.t("Configure Doubao TTS 2.0 and test its voice."),
+                keywords: ["doubao", "bytedance", "tts", "speaker", "豆包", "语音"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .doubao))),
+            SettingsItem(
+                id: "clicky.customOpenAITTS",
+                title: L.t("Custom OpenAI TTS"), detail: L.t("Configure a custom OpenAI-compatible speech endpoint."),
+                keywords: ["custom tts", "openai", "speech", "endpoint", "语音", "自定义"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .customOpenAI))),
         ]
         // Fast voice runs on OpenAI Realtime or Gemini Live, which need an own OpenAI or Gemini key;
         // without one its switch would do nothing, so the row shows the way to a key instead.
@@ -568,6 +597,8 @@ private struct SpeechVoiceRows: View {
         case .gemini: return L.t("Google Gemini, on your own key.")
         case .polly: return L.t("Amazon Polly, on your own key.")
         case .sarvam: return L.t("Sarvam, on your own key.")
+        case .doubao: return L.t("Doubao TTS 2.0, on your own key.")
+        case .customOpenAI: return L.t("Custom OpenAI TTS, on your own endpoint.")
         case .kokoro: return L.t("Kokoro, on this Mac. Free, offline, nothing counted.")
         case .mac, .automatic: return L.t("this Mac’s voice. Free, offline, nothing counted.")
         case .account: return freeVoiceSentence
@@ -801,5 +832,41 @@ private struct AgentWorkspaceRow: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         OpenClickyConfiguration.update { $0.workspace = url.path }
         ShellSettingsRevision.shared.noteChanged()
+    }
+}
+
+private struct CursorIdleColorRow: View {
+    @ObservedObject var settings: DictationSettings
+
+    private var choice: CursorIdleColorPreset {
+        CursorIdleColorPreset(rawValue: settings.cursorIdleColorChoice) ?? .custom
+    }
+
+    var body: some View {
+        SettingsRow(title: L.t("Idle cursor color"), detail: L.t("The cursor colour when Clicky is idle.")) {
+            VStack(alignment: .trailing, spacing: 6) {
+                Picker("", selection: Binding(get: { choice }, set: { selected in
+                    settings.cursorIdleColorChoice = selected.rawValue
+                    if let hex = selected.hex { settings.cursorIdleColorHex = hex }
+                })) {
+                    ForEach(CursorIdleColorPreset.allCases) { preset in
+                        HStack(spacing: 6) {
+                            if let hex = preset.hex { Circle().fill(Color(hexString: hex)).frame(width: 10, height: 10) }
+                            Text(preset.title)
+                        }
+                        .tag(preset)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .pointerCursor()
+                if choice == .custom {
+                    TextField(L.t("Hex color"), text: $settings.cursorIdleColorHex)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 112)
+                        .accessibilityLabel(L.t("Hex color"))
+                }
+            }
+        }
     }
 }

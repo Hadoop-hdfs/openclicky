@@ -91,6 +91,19 @@ struct OpenClickyShellSettings: Codable {
     var elevenLabsApiKey: String? = nil
     var googleCloudApiKey: String? = nil
     var amazonPollyCredentials: String? = nil
+    /// Doubao TTS 2.0 V3 credentials and voice settings.
+    var doubaoTtsBaseUrl: String? = nil
+    var doubaoTtsApiKey: String? = nil
+    var doubaoTtsAppId: String? = nil
+    var doubaoTtsResourceId: String? = nil
+    var doubaoTtsSpeaker: String? = nil
+    var doubaoTtsSpeed: Double? = nil
+    /// Custom OpenAI-compatible speech endpoint settings.
+    var customTtsBaseUrl: String? = nil
+    var customTtsApiKey: String? = nil
+    var customTtsModel: String? = nil
+    var customTtsVoice: String? = nil
+    var customTtsSpeed: Double? = nil
     /// Which inbox "check my email" and "draft an email" use: "mail", "gmail", or nil for
     /// automatic (Apple Mail when it has accounts here, else Gmail). Settings → Voice.
     var emailApp: String? = nil
@@ -152,6 +165,17 @@ extension OpenClickyShellSettings {
         speechVoice = try container.decodeIfPresent(String.self, forKey: .speechVoice)
         macVoiceIdentifier = try container.decodeIfPresent(String.self, forKey: .macVoiceIdentifier)
         elevenLabsApiKey = try container.decodeIfPresent(String.self, forKey: .elevenLabsApiKey)
+        doubaoTtsBaseUrl = try container.decodeIfPresent(String.self, forKey: .doubaoTtsBaseUrl)
+        doubaoTtsApiKey = try container.decodeIfPresent(String.self, forKey: .doubaoTtsApiKey)
+        doubaoTtsAppId = try container.decodeIfPresent(String.self, forKey: .doubaoTtsAppId)
+        doubaoTtsResourceId = try container.decodeIfPresent(String.self, forKey: .doubaoTtsResourceId)
+        doubaoTtsSpeaker = try container.decodeIfPresent(String.self, forKey: .doubaoTtsSpeaker)
+        doubaoTtsSpeed = try container.decodeIfPresent(Double.self, forKey: .doubaoTtsSpeed)
+        customTtsBaseUrl = try container.decodeIfPresent(String.self, forKey: .customTtsBaseUrl)
+        customTtsApiKey = try container.decodeIfPresent(String.self, forKey: .customTtsApiKey)
+        customTtsModel = try container.decodeIfPresent(String.self, forKey: .customTtsModel)
+        customTtsVoice = try container.decodeIfPresent(String.self, forKey: .customTtsVoice)
+        customTtsSpeed = try container.decodeIfPresent(Double.self, forKey: .customTtsSpeed)
         googleCloudApiKey = try container.decodeIfPresent(String.self, forKey: .googleCloudApiKey)
         amazonPollyCredentials = try container.decodeIfPresent(String.self, forKey: .amazonPollyCredentials)
         emailApp = try container.decodeIfPresent(String.self, forKey: .emailApp)

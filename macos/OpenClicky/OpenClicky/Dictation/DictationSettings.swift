@@ -297,7 +297,12 @@ final class DictationSettings: ObservableObject {
         hasCompletedDictationOnboarding = defaults.bool(forKey: Keys.hasCompletedDictationOnboarding)
         preferredMicrophoneUID = defaults.string(forKey: Keys.preferredMicrophoneUID)
         orbPosition = Self.decodePoint(defaults.string(forKey: Keys.orbPosition))
+        cursorIdleColorChoice = defaults.string(forKey: Keys.cursorIdleColorChoice) ?? CursorIdleColorPreset.coral.rawValue
+        cursorIdleColorHex = defaults.string(forKey: Keys.cursorIdleColorHex) ?? CursorAppearanceResolver.fallbackIdleColorHex
+        cursorStateColorEnabled = defaults.object(forKey: Keys.cursorStateColorEnabled) == nil ? true : defaults.bool(forKey: Keys.cursorStateColorEnabled)
+        cursorAgentBadgeEnabled = defaults.object(forKey: Keys.cursorAgentBadgeEnabled) == nil ? true : defaults.bool(forKey: Keys.cursorAgentBadgeEnabled)
     }
+    
 
     private enum Keys {
         static let engine = "dictation.engine"
@@ -325,6 +330,10 @@ final class DictationSettings: ObservableObject {
         static let sounds = "dictation.sounds"
         static let haptics = "dictation.haptics"
         static let reduceAnimation = "dictation.reduceAnimation"
+        static let cursorIdleColorChoice = "cursor.idleColorChoice"
+        static let cursorIdleColorHex = "cursor.idleColorHex"
+        static let cursorStateColorEnabled = "cursor.stateColorEnabled"
+        static let cursorAgentBadgeEnabled = "cursor.agentBadgeEnabled"
         static let appearance = "dictation.appearance"
         static let appIconColor = "general.appIconColor"
         static let inactivityTimeoutMinutes = "dictation.inactivityTimeoutMinutes"
@@ -425,6 +434,10 @@ final class DictationSettings: ObservableObject {
     @Published var sounds: Bool { didSet { defaults.set(sounds, forKey: Keys.sounds) } }
     @Published var haptics: Bool { didSet { defaults.set(haptics, forKey: Keys.haptics) } }
     @Published var reduceAnimation: Bool { didSet { defaults.set(reduceAnimation, forKey: Keys.reduceAnimation) } }
+    @Published var cursorIdleColorChoice: String { didSet { defaults.set(cursorIdleColorChoice, forKey: Keys.cursorIdleColorChoice) } }
+    @Published var cursorIdleColorHex: String { didSet { defaults.set(cursorIdleColorHex, forKey: Keys.cursorIdleColorHex) } }
+    @Published var cursorStateColorEnabled: Bool { didSet { defaults.set(cursorStateColorEnabled, forKey: Keys.cursorStateColorEnabled) } }
+    @Published var cursorAgentBadgeEnabled: Bool { didSet { defaults.set(cursorAgentBadgeEnabled, forKey: Keys.cursorAgentBadgeEnabled) } }
 
     // MARK: general
 

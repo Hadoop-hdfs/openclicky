@@ -53,22 +53,24 @@ final class AnswerVoicePlayer {
     /// deadlines: a late or failed piece, and the rest of that answer, are spoken by the fastest local
     /// voice. Its `audio(for:)` is `SpeechQueue`'s fetch step.
     func makeAnswerSession() -> AnswerVoiceSession {
-        // Settings → Clicky → Voice: a key's voice straight from its vendor, Kokoro or this Mac;
-        // only the free voice goes through the backend.
         let voice = SpeechVoiceChoice.current()
         if voice != lastLoggedVoice {
             AppLog.append("voice: \(voice.rawValue)")
             lastLoggedVoice = voice
         }
         let speaksWithAccountVoice = voice == .account
-        let fallbackVoice = speaksWithAccountVoice
+        let fallbackVoice = voice.usesCloudDeadline
             ? SpeechVoiceChoice.fastestLocalVoice(kokoroInstalled: KokoroVoice.isInstalled, languageCode: ReplyLanguage.currentCode)
             : voice
         return AnswerVoiceSession(
             speaksWithAccountVoice: speaksWithAccountVoice,
-            fetchAccountAudio: { [weak self] pieceText in
-                guard let self else { throw CancellationError() }
-                return try await self.fetchAccountAudio(for: pieceText)
+            usesCloudDeadline: voice.usesCloudDeadline,
+            fetchAccountAudio: { [weak self, session] pieceText in
+                if speaksWithAccountVoice {
+                    guard let self else { throw CancellationError() }
+                    return try await self.fetchAccountAudio(for: pieceText)
+                }
+                return .whole(try await CloudVoiceSpeaker.audio(for: pieceText, voice: voice, session: session))
             },
             fetchFallbackAudio: { [session] pieceText in
                 .whole(try await CloudVoiceSpeaker.audio(for: pieceText, voice: fallbackVoice, session: session))
@@ -82,12 +84,9 @@ final class AnswerVoicePlayer {
                     AppLog.append(String(format: "voice: account piece %d not back in %.1f s; %@ speaks the rest",
                                          pieceNumber + 1, seconds, fallbackVoice.rawValue))
                 case .failed(let pieceNumber, let error):
-                    // 402 is the account's voice allowance (tts_budget): the plan, not a failure.
                     let voiceRefusal = error as? BackendHTTPError
                     let isVoiceAllowanceSpent = voiceRefusal?.service == .voice && voiceRefusal?.status == 402
-                    if !isVoiceAllowanceSpent {
-                        ClickyAnalytics.trackTTSError(error: error.localizedDescription)
-                    }
+                    if !isVoiceAllowanceSpent { ClickyAnalytics.trackTTSError(error: error.localizedDescription) }
                     AppLog.append("voice: account piece \(pieceNumber + 1) failed (\((error as NSError).code)); \(fallbackVoice.rawValue) speaks the rest")
                 }
             },
