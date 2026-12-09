@@ -14,6 +14,18 @@ nonisolated enum AnswerProviderFactory {
                      modelOverrides: [String: String]) async throws -> AnswerProvider {
         let model = AnswerModelOverrides.model(for: source, in: modelOverrides) ?? source.defaultModel
         switch source {
+        case .custom:
+            guard let endpoint = credentials.customEndpoint else {
+                throw missing(source, L.t("Enter a valid HTTP or HTTPS base URL and a model."))
+            }
+            switch endpoint.protocolKind {
+            case .openai:
+                return OpenAIChatAnswerProvider(source: .custom, apiKey: endpoint.apiKey, model: endpoint.model, baseURLOverride: endpoint.baseURL)
+            case .gemini:
+                return GeminiAnswerProvider(apiKey: endpoint.apiKey, model: endpoint.model, baseURLOverride: endpoint.baseURL)
+            case .anthropic:
+                return CustomAnthropicAnswerProvider(endpoint: endpoint)
+            }
         case .openAI, .openRouter, .groq, .mistral, .xai, .deepseek, .openCode:
             guard let key = credentials.key(for: source), let model else { throw missing(source, "add its key in settings, account.") }
             return OpenAIChatAnswerProvider(source: source, apiKey: key, model: model)

@@ -47,6 +47,36 @@ extension SettingsCatalog {
                 keywords: ["model", "claude", "sonnet", "opus", "smarter", "quicker", "模型", "更快", "更聪明"],
                 view: AnyView(ClaudeModelRow(companionManager: companionManager))),
             SettingsItem(
+                id: "clicky.historyTurns", title: L.t("History Turns"),
+                detail: L.t("Remember 0–30 exchanges. Zero sends no history."),
+                keywords: ["history", "context", "turns", "历史", "上下文", "轮数"],
+                view: AnyView(AskLimitSettingsRow(kind: .history))),
+            SettingsItem(
+                id: "clicky.maxOutputTokens", title: L.t("Max Output Tokens"),
+                detail: L.t("Limit each answer to 64–32768 tokens. Default is 1024."),
+                keywords: ["output", "tokens", "limit", "输出", "上限"],
+                view: AnyView(AskLimitSettingsRow(kind: .output))),
+            SettingsItem(
+                id: "clicky.maxInputChars", title: L.t("Max Input Characters"),
+                detail: L.t("Limit question and context text. Zero or empty means unlimited."),
+                keywords: ["input", "characters", "context", "limit", "输入", "字符", "上下文", "上限"],
+                view: AnyView(AskLimitSettingsRow(kind: .input))),
+            SettingsItem(
+                id: "clicky.soulPersona", title: L.t("SOUL.md persona"),
+                detail: L.t("Add personal instructions from a Markdown or text file."),
+                keywords: ["soul", "persona", "prompt", "人格", "个性", "提示词"],
+                view: AnyView(SoulPersonaSettingsRow())),
+            SettingsItem(
+                id: "clicky.sendScreenshots", title: AskPromptToggleRow.Kind.screenshots.title,
+                detail: AskPromptToggleRow.Kind.screenshots.detail,
+                keywords: ["screenshots", "ocr", "tokens", "截图", "文字识别"],
+                view: AnyView(AskPromptToggleRow(kind: .screenshots))),
+            SettingsItem(
+                id: "clicky.compactPrompt", title: AskPromptToggleRow.Kind.compact.title,
+                detail: AskPromptToggleRow.Kind.compact.detail,
+                keywords: ["compact", "prompt", "local", "tokens", "精简", "提示词", "本地"],
+                view: AnyView(AskPromptToggleRow(kind: .compact))),
+            SettingsItem(
                 id: "clicky.onThisMac",
                 title: OnThisMacRow.title, detail: OnThisMacRow.detail,
                 keywords: ["apple intelligence", "on device", "local", "private", "offline", "this mac", "credits", "quick actions", "open app", "volume", "rewrite",

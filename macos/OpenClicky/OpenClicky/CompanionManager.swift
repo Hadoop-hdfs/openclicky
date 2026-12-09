@@ -2029,6 +2029,8 @@ final class CompanionManager: ObservableObject {
                     agentActivityText = nil
                 }
 
+                let promptSettings = OpenClickyConfiguration.settings
+                let sendScreenshots = promptSettings.askSendScreenshots ?? true
                 var labeledImages = screenCaptures.map(Self.imageLabeledWithItsPixelSize)
                 // The pointer's place in its screenshot goes into the question, and a close-up of
                 // what is around it rides along, so "what is this?" is about the thing pointed at
@@ -2055,7 +2057,7 @@ final class CompanionManager: ObservableObject {
                 AppLog.append("draw: gate \(drawingDecision) for a \(transcript.count)-char question (stage \(DrawStageSession.shared.state), setting \(dictationSettings.drawToExplain ? "on" : "off"))")
                 if drawingDecision == .toBubbleThenOrdinary {
                     await minimiseDrawingToBubble(reason: "a question about something else")
-                } else if drawingDecision != .notADrawingQuestion,
+                } else if sendScreenshots, drawingDecision != .notADrawingQuestion,
                           let cursorCapture = screenCaptures.first(where: { $0.isCursorScreen }) ?? screenCaptures.first {
                     drawingWasAttempted = true
                     if try await tryDrawingAnswer(transcript: transcript, cursorCapture: cursorCapture, decision: drawingDecision,
@@ -2067,7 +2069,7 @@ final class CompanionManager: ObservableObject {
                     // Not drawn: the ordinary answer is on its way, and the caption says so again.
                     showAskCaption(L.f("“{0}” · thinking…", transcript), holdSeconds: 30)
                 }
-                if !isGuidedStepContinuation, !drawingWasAttempted {
+                if sendScreenshots, !isGuidedStepContinuation, !drawingWasAttempted {
                     TeacherPlugin.startLesson(for: transcript, capture: screenCaptures.first(where: { $0.isCursorScreen }) ?? screenCaptures.first)
                 }
                 // The text a "rephrase this" would replace: the highlight, or the box the cursor is in
@@ -2081,7 +2083,7 @@ final class CompanionManager: ObservableObject {
                 guard !Task.isCancelled else { return }
 
                 // Pass conversation history so Claude remembers prior exchanges
-                let historyForAPI = conversationHistory.map { entry in
+                let historyForAPI = AskLimits(settings: OpenClickyConfiguration.settings).history(conversationHistory).map { entry in
                     (userPlaceholder: entry.userTranscript, assistantResponse: entry.assistantResponse)
                 }
 
@@ -2091,12 +2093,26 @@ final class CompanionManager: ObservableObject {
                     agentLaneRuns: agentLaneRuns,
                     answeringSource: ProviderRouter.route(for: .claude, credentials: ProviderRouter.currentCredentials()).answeringSource
                 ) ? MacAction.anthropicToolDefinitions() : []
-                let toolsLine = tools.isEmpty ? "" : "\n\n" + Self.accountToolsInstruction
-                // Offered whatever the lane setup, but only when there is text to write over;
-                // without one the model is told not to read a rewrite out.
-                var askTools = writingTarget == nil ? tools : tools + [WriteInPlace.anthropicToolDefinition()]
+                // Keep the tool prefix stable when the focused writing target changes.
+                var askTools = tools + [WriteInPlace.anthropicToolDefinition()]
                 if TeacherPlugin.isEnabled { askTools += TeacherPlugin.anthropicToolDefinitions() }
-                let writeInPlaceLine = "\n\n" + (writingTarget == nil ? WriteInPlace.noTargetPromptInstruction : WriteInPlace.promptInstruction)
+                let writeInPlaceLine = writingTarget == nil ? WriteInPlace.noTargetPromptInstruction : WriteInPlace.promptInstruction
+                let limits = AskLimits(settings: promptSettings)
+                let ocrContext: String
+                if sendScreenshots {
+                    ocrContext = ""
+                } else {
+                    let text = await ScreenOCRExtractor.extractText(from: labeledImages,
+                        maxCharactersPerScreen: min(4000, limits.maxInputChars ?? 4000))
+                    let boundedOCR = limits.truncate(text)
+                    let header = "Screen context is OCR text only. No screenshots are attached. Do not guess coordinates; use [POINT:none]."
+                    ocrContext = boundedOCR.isEmpty ? header : header + "\n\n" + boundedOCR
+                }
+                guard !Task.isCancelled else { return }
+                let dynamicContext = AskPromptAssembler.dynamicContextSuffix(pluginLines: Self.pluginPromptLines(),
+                    writeInPlaceLine: writeInPlaceLine, skillsBlock: talkSkillsBlock(), ocrContext: ocrContext)
+                let systemPrompt = AskPromptAssembler.staticSystemPrompt(settings: promptSettings,
+                    soulText: SoulPersonaLoader.load(path: promptSettings.soulMarkdownPath), toolsOffered: !askTools.isEmpty)
                 // The answer is spoken while it is still being written: each finished sentence goes to
                 // the voice, and the pointer moves when the voice starts (the prompt puts the tag first).
                 let answerSpeaker = makeAnswerSpeaker(
@@ -2118,11 +2134,13 @@ final class CompanionManager: ObservableObject {
                 let toolCalls: [ClaudeToolCall]
                 do {
                     (fullResponseText, toolCalls, _) = try await claudeAPI.analyzeImageStreaming(
-                        images: labeledImages,
-                        systemPrompt: Self.composeTalkInstructions(base: Self.withReplyLanguage(Self.companionVoiceResponseSystemPrompt + Self.pluginPromptLines()) + toolsLine + writeInPlaceLine, skillsBlock: talkSkillsBlock()),
+                        images: sendScreenshots ? labeledImages : [],
+                        systemPrompt: systemPrompt,
                         conversationHistory: historyForAPI,
-                        userPrompt: Self.askUserPrompt(transcript: transcript, writingTarget: writingTarget, pointer: pointer, isRepeatedQuestion: isRepeatedQuestion),
+                        userPrompt: Self.askUserPrompt(transcript: transcript, writingTarget: writingTarget, pointer: pointer,
+                            isRepeatedQuestion: isRepeatedQuestion, dynamicContext: dynamicContext, limits: limits),
                         tools: askTools,
+                        options: AnswerRequestOptions(maxTokens: limits.maxOutputTokens),
                         onTextChunk: { accumulatedAnswer in
                             answerSpeaker.receive(accumulatedAnswer: accumulatedAnswer)
                             self.islandReply.receive(text: IslandReplyController.shown(accumulatedAnswer))
@@ -2535,7 +2553,14 @@ final class CompanionManager: ObservableObject {
     /// and whether it is the same question again. A text to write over carries the exact words
     /// (the highlight in full, or the box's text); otherwise a highlight is quoted the short way,
     /// as context for "what does this mean". Each line of context sits in its own brackets.
-    static func askUserPrompt(transcript: String, writingTarget: WritingTarget?, pointer: PointerInCapture? = nil, isRepeatedQuestion: Bool = false) -> String {
+    static func askUserPrompt(
+        transcript: String,
+        writingTarget: WritingTarget?,
+        pointer: PointerInCapture? = nil,
+        isRepeatedQuestion: Bool = false,
+        dynamicContext: String = "",
+        limits: AskLimits = AskLimits(settings: OpenClickyConfiguration.settings)
+    ) -> String {
         var contextLines: [String] = []
         if let writingTarget {
             contextLines.append(writingTarget.contextLine)
@@ -2544,8 +2569,9 @@ final class CompanionManager: ObservableObject {
         }
         if let pointer { contextLines.append(pointer.promptLine) }
         if isRepeatedQuestion { contextLines.append(RepeatedQuestion.promptLine) }
-        guard !contextLines.isEmpty else { return transcript }
-        return transcript + "\n\n" + contextLines.map { "[" + $0 + "]" }.joined(separator: "\n")
+        let userInput = contextLines.isEmpty ? transcript : transcript + "\n\n" + contextLines.map { "[" + $0 + "]" }.joined(separator: "\n")
+        let boundedInput = limits.truncate(userInput)
+        return dynamicContext.isEmpty ? boundedInput : boundedInput + "\n\n" + dynamicContext
     }
 
     /// An interrupted request: Swift's CancellationError, or URLSession's own (-999) when the task
@@ -3355,19 +3381,18 @@ final class CompanionManager: ObservableObject {
         return (data: capture.imageData, label: capture.label + dimensionInfo)
     }
 
-    /// Remembers one exchange for the ask lane's next question, keeping only the last 10 so the
-    /// context does not grow without bound over a long session.
+    /// Remembers the configured number of exchanges for the ask lane's next question.
     func rememberExchange(userTranscript: String, assistantResponse: String) {
         conversationHistory.append((userTranscript: userTranscript, assistantResponse: assistantResponse))
         // The reply card gets the whole answer (a job's with its thread), then the next questions.
         let finishedJob = lastAgentResult.flatMap { Date().timeIntervalSince($0.finishedAt) < 2 ? $0.threadId : nil }
         islandReply.finish(question: userTranscript, answer: assistantResponse, threadId: finishedJob)
-        if conversationHistory.count > Self.maximumRememberedExchanges {
-            conversationHistory.removeFirst(conversationHistory.count - Self.maximumRememberedExchanges)
+        let historyTurns = AskLimits(settings: OpenClickyConfiguration.settings).historyTurns
+        if conversationHistory.count > historyTurns {
+            conversationHistory.removeFirst(conversationHistory.count - historyTurns)
         }
     }
 
-    private static let maximumRememberedExchanges = 10
 }
 
 /// Tells the companion when the system-voice utterance it is watching has ended: spoken to the

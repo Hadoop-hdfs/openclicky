@@ -18,7 +18,7 @@ import Foundation
 
 /// The services that can answer, as the router and Settings name them.
 nonisolated enum AnswerSource: String, CaseIterable, Identifiable, Sendable {
-    case anthropic, openAI, openRouter, gemini, groq, mistral, xai, deepseek, openCode, claudeCodePlan, codexPlan, openClickyAccount
+    case anthropic, openAI, openRouter, gemini, groq, mistral, xai, deepseek, openCode, custom, claudeCodePlan, codexPlan, openClickyAccount
 
     var id: String { rawValue }
 
@@ -34,6 +34,7 @@ nonisolated enum AnswerSource: String, CaseIterable, Identifiable, Sendable {
         case .xai: return "Grok"
         case .deepseek: return "DeepSeek"
         case .openCode: return "OpenCode"
+        case .custom: return L.t("Custom Endpoint")
         case .claudeCodePlan: return "Claude Code"
         case .codexPlan: return "Codex"
         case .openClickyAccount: return "free credits"
@@ -51,6 +52,7 @@ nonisolated enum AnswerSource: String, CaseIterable, Identifiable, Sendable {
         case .xai: return "xAI (Grok)"
         case .deepseek: return "DeepSeek"
         case .openCode: return "OpenCode Zen"
+        case .custom: return L.t("Custom Endpoint")
         case .claudeCodePlan: return "Claude Code (your Claude plan)"
         case .codexPlan: return "Codex (your ChatGPT plan)"
         case .openClickyAccount: return "OpenClicky free credits"
@@ -72,6 +74,7 @@ nonisolated enum AnswerSource: String, CaseIterable, Identifiable, Sendable {
         // Kimi K3 reads screenshots on Zen's chat completions endpoint (opencode.ai/inference/v1/models);
         // K2.5 and K2.6 answered "Model access is disabled" on 2026-11-05.
         case .openCode: return "kimi-k3"
+        case .custom: return nil
         case .claudeCodePlan, .codexPlan, .openClickyAccount: return nil // the CLI's or backend's own
         }
     }

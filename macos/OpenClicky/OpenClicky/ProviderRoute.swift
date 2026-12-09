@@ -82,6 +82,7 @@ nonisolated struct ProviderCredentials: Equatable, Sendable {
     var xaiKey: String?
     var deepseekKey: String?
     var openCodeKey: String?
+    var customEndpoint: CustomEndpointConfiguration?
     var claudeCodePlanOn = false
     var codexPlanOn = false
     /// Who should answer, when the person picked one (nil: automatic).
@@ -90,7 +91,8 @@ nonisolated struct ProviderCredentials: Equatable, Sendable {
     init(openAIKey: String?, anthropicKey: String?, accountToken: String?,
          openRouterKey: String? = nil, geminiKey: String? = nil, groqKey: String? = nil,
          mistralKey: String? = nil, xaiKey: String? = nil, deepseekKey: String? = nil, openCodeKey: String? = nil,
-         claudeCodePlanOn: Bool = false, codexPlanOn: Bool = false, preferredAnswerSource: AnswerSource? = nil) {
+         claudeCodePlanOn: Bool = false, codexPlanOn: Bool = false, preferredAnswerSource: AnswerSource? = nil,
+         customEndpoint: CustomEndpointConfiguration? = nil) {
         func cleaned(_ value: String?) -> String? {
             let trimmed = (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
@@ -108,6 +110,7 @@ nonisolated struct ProviderCredentials: Equatable, Sendable {
         self.claudeCodePlanOn = claudeCodePlanOn
         self.codexPlanOn = codexPlanOn
         self.preferredAnswerSource = preferredAnswerSource
+        self.customEndpoint = customEndpoint
     }
 
     init(settings: OpenClickyShellSettings) {
@@ -116,7 +119,8 @@ nonisolated struct ProviderCredentials: Equatable, Sendable {
                   mistralKey: settings.mistralApiKey, xaiKey: settings.xaiApiKey, deepseekKey: settings.deepseekApiKey,
                   openCodeKey: settings.openCodeApiKey,
                   claudeCodePlanOn: settings.useClaudeCodePlan == true, codexPlanOn: settings.useCodexPlan == true,
-                  preferredAnswerSource: settings.answerSource.flatMap(AnswerSource.init(rawValue:)))
+                  preferredAnswerSource: settings.answerSource.flatMap(AnswerSource.init(rawValue:)),
+                  customEndpoint: CustomEndpointConfiguration(settings: settings))
     }
 
     /// The key for an API source, nil for the plans and the account.
@@ -131,6 +135,7 @@ nonisolated struct ProviderCredentials: Equatable, Sendable {
         case .xai: return xaiKey
         case .deepseek: return deepseekKey
         case .openCode: return openCodeKey
+        case .custom: return customEndpoint?.apiKey
         case .claudeCodePlan, .codexPlan, .openClickyAccount: return nil
         }
     }
@@ -138,6 +143,7 @@ nonisolated struct ProviderCredentials: Equatable, Sendable {
     /// Whether `source` can answer with what is set up: its key, its plan switched on, or an account.
     func canAnswer(with source: AnswerSource) -> Bool {
         switch source {
+        case .custom: return customEndpoint != nil
         case .claudeCodePlan: return claudeCodePlanOn
         case .codexPlan: return codexPlanOn
         case .openClickyAccount: return accountToken != nil
@@ -148,7 +154,7 @@ nonisolated struct ProviderCredentials: Equatable, Sendable {
     /// The sources that can answer, in the order "automatic" tries them: own keys (Anthropic first,
     /// then OpenRouter, which reaches the most models), then the plans switched on, then the account.
     var answerSourcesInOrder: [AnswerSource] {
-        let order: [AnswerSource] = [.anthropic, .openRouter, .openAI, .gemini, .xai, .mistral, .groq, .deepseek, .openCode, .claudeCodePlan, .codexPlan, .openClickyAccount]
+        let order: [AnswerSource] = [.anthropic, .openRouter, .openAI, .gemini, .xai, .mistral, .groq, .deepseek, .openCode, .custom, .claudeCodePlan, .codexPlan, .openClickyAccount]
         return order.filter(canAnswer(with:))
     }
 }

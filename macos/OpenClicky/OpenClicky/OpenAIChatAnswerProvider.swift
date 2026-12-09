@@ -128,17 +128,20 @@ nonisolated struct OpenAIChatAnswerProvider: AnswerProvider {
     let source: AnswerSource
     let apiKey: String
     let model: String
+    let baseURLOverride: URL?
     let transport: AnswerHTTPTransport
 
-    init(source: AnswerSource, apiKey: String, model: String, transport: @escaping AnswerHTTPTransport = AnswerHTTPTransports.urlSession) {
+    init(source: AnswerSource, apiKey: String, model: String, baseURLOverride: URL? = nil,
+         transport: @escaping AnswerHTTPTransport = AnswerHTTPTransports.urlSession) {
         self.source = source
         self.apiKey = apiKey
         self.model = model
+        self.baseURLOverride = baseURLOverride
         self.transport = transport
     }
 
     func answer(_ request: AnswerRequest, onTextChunk: @escaping @Sendable (String) -> Void) async throws -> AnswerResult {
-        let urlRequest = try Self.makeURLRequest(source: source, apiKey: apiKey, model: model, answerRequest: request)
+        let urlRequest = try Self.makeURLRequest(source: source, apiKey: apiKey, model: model, answerRequest: request, baseURLOverride: baseURLOverride)
         let response = try await transport(urlRequest)
 
         guard (200...299).contains(response.statusCode) else {
@@ -229,16 +232,18 @@ nonisolated struct OpenAIChatAnswerProvider: AnswerProvider {
         return body
     }
 
-    static func makeURLRequest(source: AnswerSource, apiKey: String, model: String, answerRequest: AnswerRequest) throws -> URLRequest {
-        guard let chatCompletionsURL = source.chatCompletionsURL else {
-            throw AnswerProviderError(source: source, status: 0, message: "\(source.displayName) does not offer an OpenAI-compatible chat endpoint")
+    static func makeURLRequest(source: AnswerSource, apiKey: String, model: String, answerRequest: AnswerRequest, baseURLOverride: URL? = nil) throws -> URLRequest {
+        let endpoint = baseURLOverride.flatMap { CustomEndpointProtocol.openai.endpointURL(baseURL: $0.absoluteString, model: model) }
+            ?? (baseURLOverride == nil ? source.chatCompletionsURL : nil)
+        guard let chatCompletionsURL = endpoint else {
+            throw AnswerProviderError(source: source, status: 0, message: L.t("Enter a valid HTTP or HTTPS base URL and a model."))
         }
         var urlRequest = URLRequest(url: chatCompletionsURL)
         urlRequest.httpMethod = "POST"
         urlRequest.timeoutInterval = 120
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        if !apiKey.isEmpty { urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
         if source == .openRouter {
             // OpenRouter's app attribution: optional, but it is how the requests show up as
             // OpenClicky's on their side instead of as an unnamed client.

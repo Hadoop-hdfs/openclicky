@@ -53,6 +53,10 @@ enum SettingsLayout {
             "clicky.fastVoice", "clicky.realtimeProvider", "clicky.fastVoiceNeedsKey", "clicky.alwaysListening",
         ]),
         Group(page: .clicky, title: L.t("Pointer"), itemIDs: ["clicky.pointer"]),
+        Group(page: .clicky, title: L.t("Context & Limits"), itemIDs: [
+            "clicky.historyTurns", "clicky.maxOutputTokens", "clicky.maxInputChars",
+            "clicky.soulPersona", "clicky.sendScreenshots", "clicky.compactPrompt",
+        ]),
         Group(page: .clicky, title: L.t("More"), isAdvanced: true, itemIDs: [
             "keyboard.type", "keyboard.handsFree", "clicky.model", "clicky.onThisMac", "clicky.emailApp", "clicky.emailNeverSent",
             "plugins.teacher", "clicky.agentMode", "clicky.workspace",
@@ -79,6 +83,7 @@ enum SettingsLayout {
     private static let accountGroups: [Group] = [
         Group(page: .account, title: "", itemIDs: ["account.profile", "account.plan", "account.usage.backend"]),
         Group(page: .account, title: L.t("Your keys"), itemIDs: ["account.keys", "account.keysNote"]),
+        Group(page: .account, title: L.t("Custom Endpoint"), itemIDs: ["account.customEndpoint"]),
         Group(page: .account, title: L.t("Plans"), itemIDs: ["account.claudeCodePlan", "account.codexPlan", "account.plansNote"]),
         Group(page: .account, title: L.t("Advanced"), isAdvanced: true, itemIDs: [
             "account.usage.sarvam", "account.backendHost", "account.backendToken",

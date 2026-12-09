@@ -73,6 +73,11 @@ extension SettingsCatalog {
                 chrome: .footer,
                 view: AnyView(SettingsFootnote(text: L.t("Your keys go straight to that provider, never through OpenClicky, and are used instead of the free credits. Stored in ~/.openclicky/shell.json.")))),
             SettingsItem(
+                id: "account.customEndpoint",
+                title: L.t("Custom Endpoint"), detail: L.t("Use an OpenAI, Anthropic or Gemini compatible endpoint."),
+                keywords: ["custom", "endpoint", "base url", "local", "omlx", "ttft", "rtt", "自定义", "端点", "本地"],
+                view: AnyView(CustomEndpointSettingsRows())),
+            SettingsItem(
                 id: "account.claudeCodePlan",
                 title: L.t("Claude Code (your Claude plan)"), detail: L.t("Answer questions through Claude Code, signed in to your Claude plan."),
                 keywords: ["claude code", "claude plan", "pro", "max", "subscription", "anthropic", "订阅", "套餐"],
@@ -410,7 +415,7 @@ private struct ProviderKeysList: View {
         Group {
             ForEach(saved) { provider in
                 savedRow(provider)
-                if provider == .openRouter { OpenRouterModelRow() }
+                if let source = provider.answerSource { ProviderModelRow(source: source) }
             }
             Group {
                 if unsaved.isEmpty {
@@ -525,18 +530,20 @@ private struct ProviderKeysList: View {
     }
 }
 
-/// Under a saved OpenRouter key: the model it answers with, any id OpenRouter lists. Empty is the
-/// default. Written to shell.json's `answerModels`, the same field a hand edit uses.
-private struct OpenRouterModelRow: View {
-    static var caption: String {
-        L.t("Any OpenRouter model that can see images, e.g. openai/gpt-4.1-mini. Leave empty for the default.")
-    }
-    @State private var typed = AnswerModelOverrides.model(for: .openRouter, in: OpenClickyConfiguration.settings.answerModels ?? [:]) ?? ""
+/// A saved answer provider's model override, persisted in shell.json's answerModels.
+private struct ProviderModelRow: View {
+    let source: AnswerSource
+    @State private var typed: String
     @FocusState private var isFocused: Bool
 
+    init(source: AnswerSource) {
+        self.source = source
+        _typed = State(initialValue: AnswerModelOverrides.model(for: source, in: OpenClickyConfiguration.settings.answerModels ?? [:]) ?? "")
+    }
+
     var body: some View {
-        SettingsRow(title: L.t("Model"), detail: Self.caption) {
-            TextField("", text: $typed, prompt: Text(AnswerSource.openRouter.defaultModel ?? ""))
+        SettingsRow(title: L.t("Model"), detail: L.t("Use a model that supports images. Leave empty for the default.")) {
+            TextField("", text: $typed, prompt: Text(source.defaultModel ?? ""))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 230)
@@ -544,15 +551,15 @@ private struct OpenRouterModelRow: View {
                 .onSubmit(save)
                 .onChange(of: isFocused) { _, focused in if !focused { save() } }
                 .onDisappear(perform: save)
-                .accessibilityLabel(L.t("OpenRouter model"))
+                .accessibilityLabel(L.f("{0} model", source.displayName))
         }
         .padding(.leading, 16)
     }
 
     private func save() {
         let current = OpenClickyConfiguration.settings.answerModels
-        let updated = AnswerModelOverrides.setting(typed, for: .openRouter, in: current)
-        typed = AnswerModelOverrides.model(for: .openRouter, in: updated ?? [:]) ?? ""
+        let updated = AnswerModelOverrides.setting(typed, for: source, in: current)
+        typed = AnswerModelOverrides.model(for: source, in: updated ?? [:]) ?? ""
         guard updated != current else { return }
         OpenClickyConfiguration.update { $0.answerModels = updated }
         ShellSettingsRevision.shared.noteChanged()
@@ -573,6 +580,7 @@ private struct PlanSubscriptionRow: View {
     private var title: String { plan.displayName }
 
     var body: some View {
+        Group {
         SettingsRow(title: title, detail: detail) {
             HStack(spacing: 8) {
                 if status == .ready {
@@ -598,6 +606,8 @@ private struct PlanSubscriptionRow: View {
         .task {
             isOn = plan == .claudeCodePlan ? OpenClickyConfiguration.settings.useClaudeCodePlan == true : OpenClickyConfiguration.settings.useCodexPlan == true
             status = plan == .claudeCodePlan ? await PlanCLIs.claudeCodeStatus() : await PlanCLIs.codexStatus()
+        }
+        if isOn { ProviderModelRow(source: plan) }
         }
     }
 

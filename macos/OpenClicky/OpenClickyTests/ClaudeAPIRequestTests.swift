@@ -27,6 +27,11 @@ import Testing
         #expect(body["thinking"] == nil)
         #expect((body["tools"] as? [[String: Any]])?.count == 1)
         #expect(body["stream"] as? Bool == true)
+        let system = (body["system"] as? [[String: Any]])?.first
+        #expect(system?["type"] as? String == "text")
+        #expect(system?["text"] as? String == "s")
+        #expect(system?["cache_control"] as? [String: String] == ["type": "ephemeral"])
+        #expect((body["tools"] as? [[String: Any]])?.last?["cache_control"] as? [String: String] == ["type": "ephemeral"])
         #expect(ClaudeAPI.extraHeaders(for: .init()).isEmpty)
     }
 

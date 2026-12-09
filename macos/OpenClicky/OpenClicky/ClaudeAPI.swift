@@ -16,8 +16,13 @@ class ClaudeAPI {
     var apiURL: URL { Self.resolvedAPIURL(fromProxyURL: currentProxyURL()) }
     var model: String
 
+    private var answerModel: String {
+        let source = ProviderRouter.current(for: .claude).answeringSource ?? .anthropic
+        return AnswerModelOverrides.model(for: source, in: OpenClickyConfiguration.settings.answerModels ?? [:]) ?? model
+    }
+
     /// The NSError code (domain "ClaudeAPI") for an `error` event inside a stream that had started.
-    static let midStreamErrorCode = -1002
+    nonisolated static let midStreamErrorCode = -1002
     private let session: URLSession
 
     /// `proxyURL` is built from the user-configurable backend URL (shell.json or an environment
@@ -231,7 +236,7 @@ class ClaudeAPI {
         ])
         messages.append(["role": "user", "content": contentBlocks])
 
-        let body = Self.anthropicRequestBody(model: model, systemPrompt: systemPrompt, messages: messages, tools: tools, options: options)
+        let body = Self.anthropicRequestBody(model: answerModel, systemPrompt: systemPrompt, messages: messages, tools: tools, options: options)
 
         let bodyData = try JSONSerialization.data(withJSONObject: body)
         request.httpBody = bodyData
@@ -313,16 +318,22 @@ class ClaudeAPI {
     /// The Anthropic Messages body for a streamed answer. Pure, so a test can read what a drawing
     /// asks for: its token budget, and no thinking on the models that think by default (Sonnet 5
     /// and Opus 5 take `between_tools`; Haiku and the 4.x models would refuse it).
-    static func anthropicRequestBody(model: String, systemPrompt: String, messages: [[String: Any]], tools: [[String: Any]],
+    nonisolated static func anthropicRequestBody(model: String, systemPrompt: String, messages: [[String: Any]], tools: [[String: Any]],
                                      options: AnswerRequestOptions) -> [String: Any] {
         var body: [String: Any] = [
             "model": model,
             "max_tokens": options.maxTokens,
             "stream": true,
-            "system": systemPrompt,
             "messages": messages
         ]
-        if !tools.isEmpty { body["tools"] = tools }
+        if !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["system"] = [["type": "text", "text": systemPrompt, "cache_control": ["type": "ephemeral"]]]
+        }
+        if !tools.isEmpty {
+            var cachedTools = tools
+            cachedTools[cachedTools.count - 1]["cache_control"] = ["type": "ephemeral"]
+            body["tools"] = cachedTools
+        }
         if options.thinkingOff, model.hasPrefix("claude-sonnet-5") || model.hasPrefix("claude-opus-5") {
             body["thinking"] = ["type": "between_tools"]
         }
@@ -426,12 +437,14 @@ class ClaudeAPI {
         ])
         messages.append(["role": "user", "content": contentBlocks])
 
-        let body: [String: Any] = [
-            "model": model,
+        var body: [String: Any] = [
+            "model": answerModel,
             "max_tokens": 256,
-            "system": systemPrompt,
             "messages": messages
         ]
+        if !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["system"] = [["type": "text", "text": systemPrompt, "cache_control": ["type": "ephemeral"]]]
+        }
 
         let bodyData = try JSONSerialization.data(withJSONObject: body)
         request.httpBody = bodyData
@@ -488,7 +501,7 @@ nonisolated struct ClaudeToolCall: Equatable, Sendable {
 extension ClaudeAPI {
     /// The failure an Anthropic `error` event reports ({"type":"error","error":{"type":…,"message":…}}),
     /// as a ClaudeAPI error with `midStreamErrorCode`; nil for every other event.
-    static func streamFailure(fromEvent eventPayload: [String: Any]) -> NSError? {
+    nonisolated static func streamFailure(fromEvent eventPayload: [String: Any]) -> NSError? {
         guard eventPayload["type"] as? String == "error" else { return nil }
         let streamError = eventPayload["error"] as? [String: Any]
         let errorType = streamError?["type"] as? String ?? "unknown"
@@ -501,7 +514,7 @@ extension ClaudeAPI {
     }
 
     /// The `stop_reason` a `message_delta` event carries ("end_turn", "max_tokens", "tool_use"…).
-    static func stopReason(fromEvent eventPayload: [String: Any]) -> String? {
+    nonisolated static func stopReason(fromEvent eventPayload: [String: Any]) -> String? {
         guard eventPayload["type"] as? String == "message_delta",
               let delta = eventPayload["delta"] as? [String: Any] else { return nil }
         return delta["stop_reason"] as? String
@@ -509,7 +522,7 @@ extension ClaudeAPI {
 
     /// Tool calls from an Anthropic SSE stream: `content_block_start` names the tool, `input_json_delta`
     /// pieces build its input, `content_block_stop` closes it. Input that is not valid JSON is dropped.
-    static func parseToolCalls(fromSSELines lines: [String]) -> [ClaudeToolCall] {
+    nonisolated static func parseToolCalls(fromSSELines lines: [String]) -> [ClaudeToolCall] {
         var open: [Int: (id: String, name: String, json: String)] = [:]
         var calls: [ClaudeToolCall] = []
         for line in lines where line.hasPrefix("data: ") {

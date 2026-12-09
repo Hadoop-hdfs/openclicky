@@ -59,6 +59,16 @@ struct OpenClickyShellSettings: Codable {
     var xaiApiKey: String? = nil
     var deepseekApiKey: String? = nil
     var openCodeApiKey: String? = nil
+    var customEndpointProtocol: String? = nil
+    var customEndpointBaseUrl: String? = nil
+    var customEndpointApiKey: String? = nil
+    var customEndpointModel: String? = nil
+    var askHistoryTurns: Int? = nil
+    var askMaxOutputTokens: Int? = nil
+    var askMaxInputChars: Int? = nil
+    var soulMarkdownPath: String? = nil
+    var askSendScreenshots: Bool? = nil
+    var askCompactPrompt: Bool? = nil
     /// Answer questions through a plan the person already pays for: the Claude Code CLI signed in
     /// to their Claude plan, or Codex signed in with ChatGPT. Off until switched on in Settings.
     var useClaudeCodePlan: Bool? = nil
@@ -146,6 +156,16 @@ extension OpenClickyShellSettings {
         amazonPollyCredentials = try container.decodeIfPresent(String.self, forKey: .amazonPollyCredentials)
         emailApp = try container.decodeIfPresent(String.self, forKey: .emailApp)
         spotifyCredentials = try container.decodeIfPresent(String.self, forKey: .spotifyCredentials)
+        customEndpointProtocol = try container.decodeIfPresent(String.self, forKey: .customEndpointProtocol)
+        customEndpointBaseUrl = try container.decodeIfPresent(String.self, forKey: .customEndpointBaseUrl)
+        customEndpointApiKey = try container.decodeIfPresent(String.self, forKey: .customEndpointApiKey)
+        customEndpointModel = try container.decodeIfPresent(String.self, forKey: .customEndpointModel)
+        askHistoryTurns = try container.decodeIfPresent(Int.self, forKey: .askHistoryTurns)
+        askMaxOutputTokens = try container.decodeIfPresent(Int.self, forKey: .askMaxOutputTokens)
+        askMaxInputChars = try container.decodeIfPresent(Int.self, forKey: .askMaxInputChars)
+        soulMarkdownPath = try container.decodeIfPresent(String.self, forKey: .soulMarkdownPath)
+        askSendScreenshots = try container.decodeIfPresent(Bool.self, forKey: .askSendScreenshots)
+        askCompactPrompt = try container.decodeIfPresent(Bool.self, forKey: .askCompactPrompt)
         kokoroSpeaker = try container.decodeIfPresent(Int.self, forKey: .kokoroSpeaker)
         accountVoiceID = try container.decodeIfPresent(String.self, forKey: .accountVoiceID)
         refreshToken = try container.decodeIfPresent(String.self, forKey: .refreshToken)
@@ -182,7 +202,9 @@ enum OpenClickyConfiguration {
     /// key and the fast voice pick are in it because either can move realtime to another vendor.
     nonisolated static func credentialFingerprint(of shellSettings: OpenClickyShellSettings) -> [String] {
         [shellSettings.backendUrl, shellSettings.token, shellSettings.openaiApiKey ?? "", shellSettings.anthropicApiKey ?? "",
-         shellSettings.geminiApiKey ?? "", shellSettings.realtimeProvider ?? ""]
+         shellSettings.geminiApiKey ?? "", shellSettings.realtimeProvider ?? "",
+         shellSettings.customEndpointProtocol ?? "", shellSettings.customEndpointBaseUrl ?? "",
+         shellSettings.customEndpointApiKey ?? "", shellSettings.customEndpointModel ?? ""]
     }
 
     private static var settingsDirectoryWatcher: DispatchSourceFileSystemObject?

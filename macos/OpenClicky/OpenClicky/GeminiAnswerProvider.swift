@@ -15,23 +15,25 @@ import Foundation
 nonisolated struct GeminiAnswerProvider: AnswerProvider {
     let apiKey: String
     let model: String
+    let baseURLOverride: URL?
     let transport: AnswerHTTPTransport
 
-    init(apiKey: String, model: String, transport: @escaping AnswerHTTPTransport = AnswerHTTPTransports.urlSession) {
+    init(apiKey: String, model: String, baseURLOverride: URL? = nil, transport: @escaping AnswerHTTPTransport = AnswerHTTPTransports.urlSession) {
         self.apiKey = apiKey
         self.model = model
+        self.baseURLOverride = baseURLOverride
         self.transport = transport
     }
 
     func answer(_ request: AnswerRequest, onTextChunk: @escaping @Sendable (String) -> Void) async throws -> AnswerResult {
-        let urlRequest = try Self.makeURLRequest(apiKey: apiKey, model: model, answerRequest: request)
+        let urlRequest = try Self.makeURLRequest(apiKey: apiKey, model: model, answerRequest: request, baseURLOverride: baseURLOverride)
         let response = try await transport(urlRequest)
 
         guard (200...299).contains(response.statusCode) else {
             let errorBody = await AnswerProviderHTTPSupport.readWholeBody(response.bodyLines)
             let vendorMessage = AnswerProviderHTTPSupport.vendorErrorMessage(fromErrorBody: errorBody)
             AppLog.append("answer: gemini \(model) refused with \(response.statusCode): \(vendorMessage)")
-            throw AnswerProviderError(source: .gemini, status: response.statusCode, message: vendorMessage)
+            throw AnswerProviderError(source: errorSource, status: response.statusCode, message: vendorMessage)
         }
 
         var streamAccumulator = GeminiStreamAccumulator()
@@ -41,7 +43,7 @@ nonisolated struct GeminiAnswerProvider: AnswerProvider {
                 textChunks = try streamAccumulator.consume(line: line)
             } catch let midStreamError as GeminiStreamAccumulator.StreamRefusal {
                 AppLog.append("answer: gemini \(model) stream refused after \(streamAccumulator.accumulatedText.count) chars: \(midStreamError.message)")
-                throw AnswerProviderError(source: .gemini, status: response.statusCode, message: midStreamError.message)
+                throw AnswerProviderError(source: errorSource, status: response.statusCode, message: midStreamError.message)
             }
             for textChunk in textChunks { onTextChunk(textChunk) }
         }
@@ -52,6 +54,8 @@ nonisolated struct GeminiAnswerProvider: AnswerProvider {
     }
 
     // MARK: request
+
+    private var errorSource: AnswerSource { baseURLOverride == nil ? .gemini : .custom }
 
     static func streamGenerateContentURL(model: String) -> URL? {
         let pathSafeModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
@@ -142,16 +146,18 @@ nonisolated struct GeminiAnswerProvider: AnswerProvider {
         return body
     }
 
-    static func makeURLRequest(apiKey: String, model: String, answerRequest: AnswerRequest) throws -> URLRequest {
-        guard let url = streamGenerateContentURL(model: model) else {
-            throw AnswerProviderError(source: .gemini, status: 0, message: "\"\(model)\" is not a model name Gemini can be asked for")
+    static func makeURLRequest(apiKey: String, model: String, answerRequest: AnswerRequest, baseURLOverride: URL? = nil) throws -> URLRequest {
+        let endpoint = baseURLOverride.flatMap { CustomEndpointProtocol.gemini.endpointURL(baseURL: $0.absoluteString, model: model) }
+            ?? (baseURLOverride == nil ? streamGenerateContentURL(model: model) : nil)
+        guard let url = endpoint else {
+            throw AnswerProviderError(source: baseURLOverride == nil ? .gemini : .custom, status: 0, message: "\"\(model)\" is not a model name Gemini can be asked for")
         }
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = "POST"
         urlRequest.timeoutInterval = 120
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        urlRequest.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        if !apiKey.isEmpty { urlRequest.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key") }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: makeRequestBody(model: model, answerRequest: answerRequest))
         return urlRequest
     }
