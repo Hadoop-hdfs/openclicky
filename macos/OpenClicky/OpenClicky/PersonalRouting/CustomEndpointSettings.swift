@@ -1,7 +1,9 @@
 import SwiftUI
 
 struct CustomEndpointSettingsRows: View {
-    private enum Field: Hashable { case baseURL, apiKey, model }
+    enum Field: Hashable { case protocolKind, baseURL, apiKey, model, test }
+
+    let field: Field
     @State private var protocolKind = CustomEndpointProtocol(rawValue: OpenClickyConfiguration.settings.customEndpointProtocol ?? "openai") ?? .openai
     @State private var baseURL = OpenClickyConfiguration.settings.customEndpointBaseUrl ?? ""
     @State private var apiKey = OpenClickyConfiguration.settings.customEndpointApiKey ?? ""
@@ -10,50 +12,46 @@ struct CustomEndpointSettingsRows: View {
     @State private var probeTask: Task<Void, Never>?
     @State private var isTesting = false
     @State private var status: String?
+    @ObservedObject private var shellSettingsRevision = ShellSettingsRevision.shared
 
     var body: some View {
+        let _ = shellSettingsRevision.revision
         Group {
-            SettingsRow(title: L.t("Protocol"), detail: nil) {
-                Picker(L.t("Protocol"), selection: $protocolKind) {
-                    ForEach(CustomEndpointProtocol.allCases) { kind in
-                        Text(kind.displayName).tag(kind)
+            switch field {
+            case .protocolKind:
+                SettingsRow(title: L.t("Protocol"), detail: L.t("Choose the API format used by this endpoint.")) {
+                    Picker(L.t("Protocol"), selection: $protocolKind) {
+                        ForEach(CustomEndpointProtocol.allCases) { kind in Text(kind.displayName).tag(kind) }
                     }
+                    .labelsHidden()
+                    .frame(width: SettingsLook.Metric.controlWidth)
+                    .onChange(of: protocolKind) { _, _ in save() }
+                    .pointerCursor()
                 }
-                .labelsHidden()
-                .frame(width: 230)
-                .onChange(of: protocolKind) { _, _ in save() }
-            }
-            SettingsRow(title: L.t("Base URL"), detail: nil) {
-                TextField(L.t("Base URL"), text: $baseURL)
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 230)
-                    .focused($focusedField, equals: .baseURL)
-                    .onSubmit(save)
-            }
-            SettingsRow(title: L.t("API Key (optional)"), detail: L.t("Leave empty for local endpoints without authentication.")) {
-                SecureField(L.t("API Key (optional)"), text: $apiKey)
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 230)
-                    .focused($focusedField, equals: .apiKey)
-                    .onSubmit(save)
-            }
-            SettingsRow(title: L.t("Model"), detail: nil) {
-                TextField(L.t("Model"), text: $model)
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 230)
-                    .focused($focusedField, equals: .model)
-                    .onSubmit(save)
-            }
-            SettingsRow(title: L.t("Test Connection"), detail: status ?? L.t("Sends a one-token streaming request to measure TTFT and RTT.")) {
-                Button(isTesting ? L.t("Testing…") : L.t("Test Connection"), action: testConnection)
-                    .disabled(isTesting)
-                    .pointerCursor(isEnabled: !isTesting)
+            case .baseURL:
+                SettingsRow(title: L.t("Base URL"), detail: L.t("The base address used for model requests.")) {
+                    textField(L.t("Base URL"), prompt: L.t("https://example.com/v1"), text: $baseURL, focused: .baseURL)
+                }
+            case .apiKey:
+                SettingsRow(title: L.t("Model API Key (optional)"), detail: L.t("Leave empty for local endpoints without authentication.")) {
+                    textField(L.t("Model API Key (optional)"), prompt: L.t("API Key (optional)"), text: $apiKey, focused: .apiKey, secure: true)
+                }
+            case .model:
+                SettingsRow(title: L.t("Endpoint model"), detail: L.t("The model name expected by this endpoint.")) {
+                    textField(L.t("Endpoint model"), prompt: L.t("Model"), text: $model, focused: .model)
+                }
+            case .test:
+                SettingsRow(title: L.t("Test Connection"), detail: status ?? L.t("Sends a one-token streaming request to measure TTFT and RTT.")) {
+                    Button(isTesting ? L.t("Testing…") : L.t("Test Connection"), action: testConnection)
+                        .disabled(isTesting)
+                        .pointerCursor(isEnabled: !isTesting)
+                }
             }
         }
         .onChange(of: focusedField) { previous, _ in if previous != nil { save() } }
+        .onReceive(shellSettingsRevision.$revision) { _ in
+            if focusedField == nil { reloadFromShellSettings() }
+        }
         .onDisappear {
             save()
             probeTask?.cancel()
@@ -61,24 +59,59 @@ struct CustomEndpointSettingsRows: View {
         }
     }
 
+    private func textField(_ title: String, prompt: String, text: Binding<String>, focused: Field, secure: Bool = false) -> some View {
+        Group {
+            if secure {
+                SecureField("", text: text, prompt: Text(prompt))
+            } else {
+                TextField("", text: text, prompt: Text(prompt))
+            }
+        }
+        .labelsHidden()
+        .textFieldStyle(.roundedBorder)
+        .frame(width: SettingsLook.Metric.controlWidth)
+        .focused($focusedField, equals: focused)
+        .onSubmit(save)
+        .pointerCursor()
+        .accessibilityLabel(title)
+    }
+
     private func save() {
-        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         let current = OpenClickyConfiguration.settings
-        guard current.customEndpointProtocol != protocolKind.rawValue
-                || (current.customEndpointBaseUrl ?? "") != trimmedBase
-                || (current.customEndpointApiKey ?? "") != trimmedKey
-                || (current.customEndpointModel ?? "") != trimmedModel else { return }
-        OpenClickyConfiguration.update {
-            $0.customEndpointProtocol = protocolKind.rawValue
-            $0.customEndpointBaseUrl = trimmedBase
-            $0.customEndpointApiKey = trimmedKey
-            $0.customEndpointModel = trimmedModel
+        var changed = false
+        switch field {
+        case .protocolKind:
+            changed = current.customEndpointProtocol != protocolKind.rawValue
+            guard changed else { return }
+            OpenClickyConfiguration.update { $0.customEndpointProtocol = protocolKind.rawValue }
+        case .baseURL:
+            let value = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            changed = (current.customEndpointBaseUrl ?? "") != value
+            guard changed else { return }
+            OpenClickyConfiguration.update { $0.customEndpointBaseUrl = value }
+        case .apiKey:
+            let value = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            changed = (current.customEndpointApiKey ?? "") != value
+            guard changed else { return }
+            OpenClickyConfiguration.update { $0.customEndpointApiKey = value }
+        case .model:
+            let value = model.trimmingCharacters(in: .whitespacesAndNewlines)
+            changed = (current.customEndpointModel ?? "") != value
+            guard changed else { return }
+            OpenClickyConfiguration.update { $0.customEndpointModel = value }
+        case .test: return
         }
         NotificationCenter.default.post(name: OpenClickyConfiguration.credentialsChangedNotification, object: nil)
         ShellSettingsRevision.shared.noteChanged()
         status = nil
+    }
+
+    private func reloadFromShellSettings() {
+        let current = OpenClickyConfiguration.settings
+        protocolKind = CustomEndpointProtocol(rawValue: current.customEndpointProtocol ?? "openai") ?? .openai
+        baseURL = current.customEndpointBaseUrl ?? ""
+        apiKey = current.customEndpointApiKey ?? ""
+        model = current.customEndpointModel ?? ""
     }
 
     private func testConnection() {
@@ -145,6 +178,7 @@ struct AskLimitSettingsRow: View {
     @State private var typed: String
     @State private var validation: String?
     @FocusState private var isFocused: Bool
+    @ObservedObject private var shellSettingsRevision = ShellSettingsRevision.shared
 
     init(kind: Kind) {
         self.kind = kind
@@ -152,15 +186,24 @@ struct AskLimitSettingsRow: View {
     }
 
     var body: some View {
+        let _ = shellSettingsRevision.revision
         SettingsRow(title: kind.title, detail: validation ?? kind.detail) {
-            TextField(kind.title, text: $typed)
+            TextField("", text: $typed, prompt: Text(kind.title))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 110)
                 .focused($isFocused)
                 .onSubmit(save)
                 .onChange(of: isFocused) { _, focused in if !focused { save() } }
+                .onReceive(shellSettingsRevision.$revision) { _ in
+                    if !isFocused {
+                        typed = String(kind.value(in: OpenClickyConfiguration.settings))
+                        validation = nil
+                    }
+                }
                 .onDisappear(perform: save)
+                .pointerCursor()
+                .accessibilityLabel(kind.title)
         }
     }
 

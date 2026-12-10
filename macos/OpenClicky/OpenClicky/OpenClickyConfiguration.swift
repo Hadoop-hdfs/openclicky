@@ -91,12 +91,13 @@ struct OpenClickyShellSettings: Codable {
     var elevenLabsApiKey: String? = nil
     var googleCloudApiKey: String? = nil
     var amazonPollyCredentials: String? = nil
-    /// Doubao TTS 2.0 V3 credentials and voice settings.
+    /// Doubao TTS 3.0 credentials and voice settings.
     var doubaoTtsBaseUrl: String? = nil
     var doubaoTtsApiKey: String? = nil
     var doubaoTtsAppId: String? = nil
     var doubaoTtsResourceId: String? = nil
     var doubaoTtsSpeaker: String? = nil
+    var doubaoTtsLanguageCode: String? = nil
     var doubaoTtsSpeed: Double? = nil
     /// Custom OpenAI-compatible speech endpoint settings.
     var customTtsBaseUrl: String? = nil
@@ -170,6 +171,7 @@ extension OpenClickyShellSettings {
         doubaoTtsAppId = try container.decodeIfPresent(String.self, forKey: .doubaoTtsAppId)
         doubaoTtsResourceId = try container.decodeIfPresent(String.self, forKey: .doubaoTtsResourceId)
         doubaoTtsSpeaker = try container.decodeIfPresent(String.self, forKey: .doubaoTtsSpeaker)
+        doubaoTtsLanguageCode = try container.decodeIfPresent(String.self, forKey: .doubaoTtsLanguageCode)
         doubaoTtsSpeed = try container.decodeIfPresent(Double.self, forKey: .doubaoTtsSpeed)
         customTtsBaseUrl = try container.decodeIfPresent(String.self, forKey: .customTtsBaseUrl)
         customTtsApiKey = try container.decodeIfPresent(String.self, forKey: .customTtsApiKey)
@@ -226,9 +228,7 @@ enum OpenClickyConfiguration {
     /// key and the fast voice pick are in it because either can move realtime to another vendor.
     nonisolated static func credentialFingerprint(of shellSettings: OpenClickyShellSettings) -> [String] {
         [shellSettings.backendUrl, shellSettings.token, shellSettings.openaiApiKey ?? "", shellSettings.anthropicApiKey ?? "",
-         shellSettings.geminiApiKey ?? "", shellSettings.realtimeProvider ?? "",
-         shellSettings.customEndpointProtocol ?? "", shellSettings.customEndpointBaseUrl ?? "",
-         shellSettings.customEndpointApiKey ?? "", shellSettings.customEndpointModel ?? ""]
+         shellSettings.geminiApiKey ?? "", shellSettings.realtimeProvider ?? ""]
     }
 
     private static var settingsDirectoryWatcher: DispatchSourceFileSystemObject?

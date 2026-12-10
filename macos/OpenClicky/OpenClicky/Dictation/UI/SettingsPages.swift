@@ -13,23 +13,22 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The settings pages. Six are in the sidebar (`sidebarPages`, in its order); The orb, Calendars and
-/// Handheld (the handheld plugin's bindings, `Plugins/Handheld`) are opened from a row on their parent page and keep the parent selected in the sidebar. The
-/// order follows the Claude Design "OpenClicky settings — redesign mockups": the two things
-/// OpenClicky does (Dictation, Clicky), where it lives (Island), what pays for it (Keys & Account),
-/// what it may see (Privacy), then General. `SettingsLayout` says which rows each page holds.
+/// The settings pages. Eight are in the sidebar (`sidebarPages`, in its order); The orb, Calendars and
+/// Handheld (the handheld plugin's bindings, `Plugins/Handheld`) are opened from a row on their parent page and keep the parent selected in the sidebar.
+/// The order follows the app's jobs: dictation, Clicky, voice, model/API, Island, account, privacy and General.
+/// `SettingsLayout` says which rows each page holds.
 enum DictationSettingsPage: String, CaseIterable, Identifiable {
-    case dictation, clicky, island, account, privacy, general, orb, calendars, handheld
+    case dictation, clicky, voiceSynthesis, modelAndEndpoint, island, account, privacy, general, orb, calendars, handheld
     var id: String { rawValue }
 
     /// The pages the sidebar lists, in order.
-    static let sidebarPages: [DictationSettingsPage] = [.dictation, .clicky, .island, .account, .privacy, .general]
+    static let sidebarPages: [DictationSettingsPage] = [.dictation, .clicky, .voiceSynthesis, .modelAndEndpoint, .island, .account, .privacy, .general]
 
-    /// The sidebar as it is drawn: the six pages, and Handheld after Island for someone who has
+    /// The sidebar as it is drawn: the eight pages, and Handheld after Island for someone who has
     /// switched the handheld plugin on. Everyone else never sees it.
     static func sidebarPages(handheldIsOn: Bool) -> [DictationSettingsPage] {
         guard handheldIsOn else { return sidebarPages }
-        return [.dictation, .clicky, .island, .handheld, .account, .privacy, .general]
+        return [.dictation, .clicky, .voiceSynthesis, .modelAndEndpoint, .island, .handheld, .account, .privacy, .general]
     }
 
     /// The sidebar page a page opened from a row belongs to; a sidebar page is its own.
@@ -37,7 +36,7 @@ enum DictationSettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .orb: return .dictation
         case .calendars: return .island
-        case .dictation, .clicky, .island, .account, .privacy, .general, .handheld: return self
+        case .dictation, .clicky, .voiceSynthesis, .modelAndEndpoint, .island, .account, .privacy, .general, .handheld: return self
         }
     }
 
@@ -45,6 +44,8 @@ enum DictationSettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .dictation: return L.t("Dictation")
         case .clicky: return "Clicky"
+        case .voiceSynthesis: return L.t("Voice synthesis")
+        case .modelAndEndpoint: return L.t("Model & API")
         case .island: return L.t("Island")
         case .account: return L.t("Keys & Account")
         case .privacy: return L.t("Privacy")
@@ -52,7 +53,7 @@ enum DictationSettingsPage: String, CaseIterable, Identifiable {
         case .orb: return L.t("The orb")
         case .calendars: return L.t("Calendars")
         case .handheld: return L.t("Handheld")
-        }
+    }
     }
 
     /// False for a page that spends its top on something else (the handheld's picture of the
@@ -73,6 +74,8 @@ enum DictationSettingsPage: String, CaseIterable, Identifiable {
                                       customKeyCode: defaults.object(forKey: "dictation.customKeyCode") as? Int) ?? .fn
             return L.f("Hold {0}, speak, and the words land at your cursor.", key.keycapLabel)
         case .clicky: return L.f("Hold {0} and ask about what’s on screen.", TalkShortcut.current.keycapLabel)
+        case .voiceSynthesis: return L.t("Choose and configure the voice that speaks Clicky’s answers.")
+        case .modelAndEndpoint: return L.t("Choose answer models, endpoints, and context limits.")
         case .island: return L.t("What lives around the notch.")
         case .account: return L.t("Your own keys come first. An account is optional.")
         case .privacy: return L.t("What OpenClicky can see, and what it keeps.")
@@ -88,6 +91,8 @@ enum DictationSettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .dictation: return "mic.fill"
         case .clicky: return "sparkle"
+        case .voiceSynthesis: return "waveform"
+        case .modelAndEndpoint: return "slider.horizontal.3"
         case .island: return "rectangle.topthird.inset.filled"
         case .account: return "key.fill"
         case .privacy: return "hand.raised.fill"
@@ -95,12 +100,14 @@ enum DictationSettingsPage: String, CaseIterable, Identifiable {
         case .orb: return "capsule.fill"
         case .calendars: return "calendar"
         case .handheld: return "dot.radiowaves.left.and.right"
-        }
+    }
     }
 
     var tint: Color {
         switch self {
         case .dictation, .orb: return Color(red: 0.039, green: 0.518, blue: 1.0)
+        case .voiceSynthesis: return Color(red: 1.0, green: 0.42, blue: 0.34)
+        case .modelAndEndpoint: return Color(red: 0.35, green: 0.62, blue: 0.91)
         case .clicky: return Color(red: 0.686, green: 0.322, blue: 0.871)
         case .island, .calendars: return Color(red: 0.11, green: 0.11, blue: 0.118)
         case .handheld: return Color(red: 0.96, green: 0.49, blue: 0.11)
@@ -260,6 +267,7 @@ enum SettingsLook {
     enum Metric {
         /// The form gives every row its horizontal insets; rows add only this vertical breathing room.
         static let rowVertical: CGFloat = 2
+        static let controlWidth: CGFloat = 230
         static let controlRadius: CGFloat = 5
     }
 }

@@ -10,6 +10,20 @@ import Testing
         try " \n你好，be concise.\n ".write(to: file, atomically: true, encoding: .utf8)
         #expect(SoulPersonaLoader.load(path: file.path) == "你好，be concise.")
     }
+    @Test func soulCacheUsesPathAndModificationDate() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("soul-\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let originalDate = Date(timeIntervalSince1970: 1_700_000_000)
+        try "first voice".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: originalDate], ofItemAtPath: file.path)
+        #expect(SoulPersonaLoader.load(path: file.path) == "first voice")
+        try "second voice".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: originalDate], ofItemAtPath: file.path)
+        #expect(SoulPersonaLoader.load(path: file.path) == "first voice")
+        try "updated voice".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: originalDate.addingTimeInterval(2)], ofItemAtPath: file.path)
+        #expect(SoulPersonaLoader.load(path: file.path) == "updated voice")
+    }
 
     @Test func soulExpandsTilde() throws {
         let name = ".openclicky-soul-test-\(UUID().uuidString).md"
@@ -93,6 +107,19 @@ import Testing
         let suffix = AskPromptAssembler.dynamicContextSuffix(pluginLines: "", writeInPlaceLine: "", skillsBlock: "", ocrContext: "👨‍👩‍👧‍👦你好世界")
         #expect(limits.truncate(suffix) == "👨‍👩‍👧‍👦你好... [truncated]")
     }
+    @Test @MainActor func OCROnlyPromptsNeverAskForPointCoordinates() {
+        var settings = OpenClickyShellSettings()
+        let system = AskPromptAssembler.staticSystemPrompt(settings: settings, soulText: nil, toolsOffered: false, allowPointing: false)
+        #expect(!system.contains("[POINT:x,y:label]"))
+        #expect(system.contains("[POINT:none]"))
+        let prompt = CompanionManager.askUserPrompt(transcript: "what is this?", writingTarget: nil,
+            pointer: PointerInCapture(x: 20, y: 30, screenLabel: "screen1"), allowPointing: false)
+        #expect(!prompt.contains("[POINT:"))
+        settings.askCompactPrompt = true
+        let compact = AskPromptAssembler.staticSystemPrompt(settings: settings, soulText: nil, toolsOffered: false, allowPointing: false)
+        #expect(!compact.contains("[POINT:x,y:label]"))
+        #expect(compact.contains("[POINT:none]"))
+    }
 
     @Test func invalidScreenshotsYieldNoOCRAndDoNotThrow() async {
         let text = await ScreenOCRExtractor.extractText(from: [(data: Data([0, 1, 2]), label: "broken")])
@@ -138,6 +165,25 @@ import Testing
         #expect(emptyBody["system"] == nil)
         let whitespaceBody = ClaudeAPI.anthropicRequestBody(model: "claude-local", systemPrompt: " \n\t ", messages: [], tools: [], options: .init())
         #expect(whitespaceBody["system"] == nil)
+    }
+    @Test func anthropicCachingMarksLastHistoryMessageBeforeCurrentTurn() throws {
+        let messages: [[String: Any]] = [
+            ["role": "user", "content": "earlier question"],
+            ["role": "assistant", "content": "earlier answer"],
+            ["role": "user", "content": [["type": "text", "text": "current question"]]],
+        ]
+        let body = ClaudeAPI.anthropicRequestBody(model: "claude-local", systemPrompt: "stable", messages: messages,
+                                                   tools: [["name": "open_app"]], options: .init())
+        let cachedMessages = try #require(body["messages"] as? [[String: Any]])
+        let historyContent = try #require(cachedMessages[1]["content"] as? [[String: Any]])
+        #expect(historyContent.last?["text"] as? String == "earlier answer")
+        #expect(historyContent.last?["cache_control"] as? [String: String] == ["type": "ephemeral"])
+        let currentContent = try #require(cachedMessages[2]["content"] as? [[String: Any]])
+        #expect(currentContent.last?["cache_control"] == nil)
+        let noHistory = ClaudeAPI.anthropicRequestBody(model: "claude-local", systemPrompt: "stable",
+            messages: [["role": "user", "content": "current only"]], tools: [], options: .init())
+        let currentOnly = try #require((noHistory["messages"] as? [[String: Any]])?.first)
+        #expect(currentOnly["content"] as? String == "current only")
     }
 
     @Test func customAnthropicProviderSendsCachedBlocksAndTools() async throws {

@@ -5,8 +5,8 @@ import Testing
 struct CursorStateAppearanceTests {
     @Test func stateColorsMatchCursorStatesAndAgentWork() {
         let cases: [(CompanionVoiceState, Bool, String)] = [
-            (.listening, false, "#FF5A3C"),
-            (.listening, true, "#FF5A3C"),
+            (.listening, false, "#2EC4B6"),
+            (.listening, true, "#2EC4B6"),
             (.processing, false, "#FFB224"),
             (.processing, true, "#FFB224"),
             (.responding, false, "#34C77B"),
@@ -48,6 +48,7 @@ struct CursorStateAppearanceTests {
         #expect(CursorAppearanceResolver.validHexOrFallback("-12345") == "#F0452B")
         #expect(CursorAppearanceResolver.validHexOrFallback("#GGGGGG") == "#F0452B")
         #expect(CursorAppearanceResolver.validHexOrFallback(" 34c77b ") == "#34C77B")
+        #expect(CursorAppearanceResolver.validHexOrFallback("#F0A") == "#FF00AA")
     }
 
     @Test func agentBadgePrefersLiveCountThenActivityText() {
@@ -81,5 +82,10 @@ struct CursorStateAppearanceTests {
         #expect(!restored.cursorStateColorEnabled)
         #expect(!restored.cursorAgentBadgeEnabled)
         #expect(restored.preferredMicrophoneUID == "mic-uid-123")
+        restored.resetOrbToDefaults()
+        #expect(restored.cursorIdleColorChoice == CursorIdleColorPreset.coral.rawValue)
+        #expect(restored.cursorIdleColorHex == "#F0452B")
+        #expect(restored.cursorStateColorEnabled)
+        #expect(restored.cursorAgentBadgeEnabled)
     }
 }

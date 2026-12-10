@@ -60,8 +60,8 @@ struct DictationWindowNavigationTests {
         #expect(DictationSection.allCases.map(\.sidebarTitle) == ["Your words", "How it writes"])
     }
 
-    @Test func theSidebarListsSixPages() {
-        #expect(DictationSettingsPage.sidebarPages.map(\.title) == ["Dictation", "Clicky", "Island", "Keys & Account", "Privacy", "General"])
+    @Test func theSidebarListsEightPages() {
+        #expect(DictationSettingsPage.sidebarPages.map(\.title) == ["Dictation", "Clicky", "Voice synthesis", "Model & API", "Island", "Keys & Account", "Privacy", "General"])
     }
 
     @Test func pagesOpenedFromARowKeepTheirParentSelected() {

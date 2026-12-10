@@ -498,6 +498,10 @@ final class DictationSettings: ObservableObject {
         orbVisible = true; orbLook = .pill; orbTheme = .black; orbSize = .full
         orbHidesWhenIdle = true; orbRestsExpanded = false; orbOpensBoxWhenPasteUnverified = false
         orbIsDraggable = true; orbPosition = nil; tooltips = false; sounds = true; haptics = true
+        cursorIdleColorChoice = CursorIdleColorPreset.coral.rawValue
+        cursorIdleColorHex = CursorAppearanceResolver.fallbackIdleColorHex
+        cursorStateColorEnabled = true
+        cursorAgentBadgeEnabled = true
     }
 
     func resetGeneralToDefaults() {

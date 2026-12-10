@@ -151,10 +151,10 @@ nonisolated struct ProviderCredentials: Equatable, Sendable {
         }
     }
 
-    /// The sources that can answer, in the order "automatic" tries them: own keys (Anthropic first,
-    /// then OpenRouter, which reaches the most models), then the plans switched on, then the account.
+    /// The sources automatic tries: own keys, plans, the custom endpoint, then the account.
+    /// The custom endpoint follows both plans so configuring it does not replace them.
     var answerSourcesInOrder: [AnswerSource] {
-        let order: [AnswerSource] = [.anthropic, .openRouter, .openAI, .gemini, .xai, .mistral, .groq, .deepseek, .openCode, .custom, .claudeCodePlan, .codexPlan, .openClickyAccount]
+        let order: [AnswerSource] = [.anthropic, .openRouter, .openAI, .gemini, .xai, .mistral, .groq, .deepseek, .openCode, .claudeCodePlan, .codexPlan, .custom, .openClickyAccount]
         return order.filter(canAnswer(with:))
     }
 }

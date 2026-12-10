@@ -95,7 +95,7 @@ struct HandheldSettingsTests {
     @Test func theSidebarListsHandheldOnlyWhileThePluginIsOn() {
         #expect(DictationSettingsPage.sidebarPages(handheldIsOn: false) == DictationSettingsPage.sidebarPages)
         #expect(DictationSettingsPage.sidebarPages(handheldIsOn: true).map(\.title)
-                == ["Dictation", "Clicky", "Island", "Handheld", "Keys & Account", "Privacy", "General"])
+                == ["Dictation", "Clicky", "Voice synthesis", "Model & API", "Island", "Handheld", "Keys & Account", "Privacy", "General"])
         // It is a sidebar page of its own, so it is the one selected while it is open.
         #expect(DictationSettingsPage.handheld.sidebarPage == .handheld)
         #expect(DictationSettingsPage.handheld.searchTitle == "Handheld")

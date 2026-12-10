@@ -18,13 +18,16 @@ nonisolated enum AnswerProviderFactory {
             guard let endpoint = credentials.customEndpoint else {
                 throw missing(source, L.t("Enter a valid HTTP or HTTPS base URL and a model."))
             }
+            let selectedModel = model ?? endpoint.model
+            let selectedEndpoint = CustomEndpointConfiguration(protocolKind: endpoint.protocolKind, baseURL: endpoint.baseURL,
+                                                                 apiKey: endpoint.apiKey, model: selectedModel)
             switch endpoint.protocolKind {
             case .openai:
-                return OpenAIChatAnswerProvider(source: .custom, apiKey: endpoint.apiKey, model: endpoint.model, baseURLOverride: endpoint.baseURL)
+                return OpenAIChatAnswerProvider(source: .custom, apiKey: endpoint.apiKey, model: selectedModel, baseURLOverride: endpoint.baseURL)
             case .gemini:
-                return GeminiAnswerProvider(apiKey: endpoint.apiKey, model: endpoint.model, baseURLOverride: endpoint.baseURL)
+                return GeminiAnswerProvider(apiKey: endpoint.apiKey, model: selectedModel, baseURLOverride: endpoint.baseURL)
             case .anthropic:
-                return CustomAnthropicAnswerProvider(endpoint: endpoint)
+                return CustomAnthropicAnswerProvider(endpoint: selectedEndpoint)
             }
         case .openAI, .openRouter, .groq, .mistral, .xai, .deepseek, .openCode:
             guard let key = credentials.key(for: source), let model else { throw missing(source, "add its key in settings, account.") }

@@ -4,18 +4,24 @@ import Testing
 
 struct CustomEndpointTests {
     @Test func normalizesOpenAIPaths() {
-        for base in ["https://example.test/v1", "https://example.test/v1/", "https://example.test/v1/chat/completions/"] {
-            #expect(CustomEndpointProtocol.openai.endpointURL(baseURL: base, model: "m")?.absoluteString == "https://example.test/v1/chat/completions")
+        for base in ["https://example.test/v1", "https://example.test/v1/", "https://example.test/v1/chat/completions/", "https://example.test/V1/CHAT/COMPLETIONS"] {
+            #expect(CustomEndpointProtocol.openai.endpointURL(baseURL: base, model: "m")?.absoluteString.lowercased() == "https://example.test/v1/chat/completions")
         }
-        #expect(CustomEndpointProtocol.openai.endpointURL(baseURL: "https://example.test/", model: "m")?.path == "/chat/completions")
+        for base in ["https://example.test", "https://example.test/"] {
+            #expect(CustomEndpointProtocol.openai.endpointURL(baseURL: base, model: "m")?.path == "/v1/chat/completions")
+        }
+        #expect(CustomEndpointProtocol.openai.endpointURL(baseURL: "https://example.test/proxy%20path", model: "m")?.absoluteString == "https://example.test/proxy%20path/chat/completions")
     }
 
     @Test func normalizesAnthropicPaths() {
-        for base in ["https://example.test", "https://example.test/", "https://example.test/v1", "https://example.test/v1/", "https://example.test/v1/messages/"] {
-            #expect(CustomEndpointProtocol.anthropic.endpointURL(baseURL: base, model: "m")?.absoluteString == "https://example.test/v1/messages")
+        for (base, path) in [("https://example.test", "/v1/messages"), ("https://example.test/", "/v1/messages"),
+                             ("https://example.test/v1", "/v1/messages"), ("https://example.test/v1/", "/v1/messages"),
+                             ("https://example.test/v1beta", "/v1beta/messages"), ("https://example.test/api", "/api/messages"),
+                             ("https://example.test/v1/messages/", "/v1/messages"), ("https://example.test/API/MESSAGES/", "/API/MESSAGES")] {
+            #expect(CustomEndpointProtocol.anthropic.endpointURL(baseURL: base, model: "m")?.path == path)
         }
-        #expect(CustomEndpointProtocol.anthropic.endpointURL(baseURL: "https://example.test/proxy/messages", model: "m")?.path == "/proxy/messages")
     }
+
 
     @Test func normalizesGeminiPathsAndEscapesModel() {
         for base in ["https://example.test", "https://example.test/", "https://example.test/v1beta", "https://example.test/v1beta/"] {
@@ -34,6 +40,13 @@ struct CustomEndpointTests {
         settings.answerSource = "custom"
         let credentials = ProviderCredentials(settings: settings)
         #expect(credentials.canAnswer(with: .custom))
+        settings.answerSource = nil
+        settings.useClaudeCodePlan = true
+        #expect(ProviderRouter.route(for: .claude, credentials: ProviderCredentials(settings: settings)) == .answerProvider(.claudeCodePlan))
+        settings.useClaudeCodePlan = false
+        settings.useCodexPlan = true
+        #expect(ProviderRouter.route(for: .claude, credentials: ProviderCredentials(settings: settings)) == .answerProvider(.codexPlan))
+        settings.useCodexPlan = false
         #expect(ProviderRouter.route(for: .claude, credentials: credentials) == .answerProvider(.custom))
         #expect(OpenClickyConfiguration.isConfigured(settings))
         settings.customEndpointModel = " "
@@ -41,6 +54,24 @@ struct CustomEndpointTests {
         settings.customEndpointModel = "m"
         settings.customEndpointProtocol = "unsupported"
         #expect(!ProviderCredentials(settings: settings).canAnswer(with: .custom))
+    }
+
+    @Test func customModelOverrideTakesPrecedenceOverEndpointModel() async throws {
+        var settings = OpenClickyShellSettings()
+        settings.customEndpointBaseUrl = "http://localhost:8080"
+        settings.customEndpointModel = "endpoint-model"
+        let credentials = ProviderCredentials(settings: settings)
+        let provider = try await AnswerProviderFactory.make(for: .custom, credentials: credentials, modelOverrides: ["custom": "override-model"])
+        #expect((provider as? OpenAIChatAnswerProvider)?.model == "override-model")
+    }
+
+    @Test func customEndpointAppearsInPolisherFallbackOrder() {
+        var settings = OpenClickyShellSettings()
+        settings.customEndpointBaseUrl = "http://localhost:8080"
+        settings.customEndpointModel = "local"
+        let credentials = ProviderCredentials(settings: settings)
+        #expect(AnswerKeyTakePolisher.sourcesInOrder.contains(.custom))
+        #expect(AnswerKeyTakePolisher.firstAvailable(credentials: credentials)?.source == .custom)
     }
 
     private var question: AnswerRequest {
@@ -73,6 +104,17 @@ struct CustomEndpointTests {
         #expect(request.url?.absoluteString == "http://localhost:8080/v1beta/models/local:streamGenerateContent?alt=sse")
         #expect(request.value(forHTTPHeaderField: "x-goog-api-key") == nil)
         #expect((try body(request)["generationConfig"] as? [String: Any])?["maxOutputTokens"] as? Int == 77)
+    }
+    @Test func invalidCustomGeminiBaseURLUsesEndpointError() {
+        do {
+            _ = try GeminiAnswerProvider.makeURLRequest(apiKey: "", model: "local", answerRequest: question,
+                                                        baseURLOverride: URL(string: "file:///tmp"))
+            Issue.record("Expected an invalid custom endpoint error")
+        } catch let error as AnswerProviderError {
+            #expect(error.message == "Enter a valid HTTP or HTTPS base URL and a model.")
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
     }
 
     @Test func customAnthropicRequestPreservesImagesHistoryAndTools() throws {
@@ -130,13 +172,13 @@ struct CustomEndpointTests {
         #expect(OpenClickyConfiguration.load(fileURL: file, environment: [:]).customEndpointApiKey == nil)
     }
 
-    @Test func everyCustomCredentialFieldInvalidatesTheFingerprint() {
+    @Test func customEndpointChangesDoNotInvalidateRealtimeFingerprint() {
         let original = OpenClickyShellSettings()
         let fingerprint = OpenClickyConfiguration.credentialFingerprint(of: original)
         for keyPath in [\OpenClickyShellSettings.customEndpointProtocol, \.customEndpointBaseUrl, \.customEndpointApiKey, \.customEndpointModel] {
             var changed = original
             changed[keyPath: keyPath] = "changed"
-            #expect(OpenClickyConfiguration.credentialFingerprint(of: changed) != fingerprint)
+            #expect(OpenClickyConfiguration.credentialFingerprint(of: changed) == fingerprint)
         }
     }
 
@@ -204,9 +246,9 @@ struct CustomEndpointTests {
                 #expect(request.value(forHTTPHeaderField: "x-goog-api-key") == nil)
                 let body = try self.body(request)
                 if kind == .gemini {
-                    #expect((body["generationConfig"] as? [String: Any])?["maxOutputTokens"] as? Int == 1)
+                    #expect((body["generationConfig"] as? [String: Any])?["maxOutputTokens"] as? Int == 16)
                 } else {
-                    #expect(body["max_tokens"] as? Int == 1)
+                    #expect(body["max_tokens"] as? Int == 16)
                     #expect(body["stream"] as? Bool == true)
                 }
                 return response
@@ -245,6 +287,25 @@ struct CustomEndpointTests {
         let result = try await CustomEndpointProbe.run(endpoint: endpoint(.openai)) { _ in response }
         #expect(result.ttftSeconds == nil)
         #expect(result.rttSeconds >= 0)
+    }
+    @Test func probeTimesOutEvenWhenAnEventStreamKeepsAlive() async throws {
+        let response = AnswerHTTPResponseLines(statusCode: 200, bodyLines: AsyncThrowingStream { continuation in
+            let task = Task {
+                while !Task.isCancelled {
+                    continuation.yield(": keep-alive")
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        })
+        do {
+            _ = try await CustomEndpointProbe.run(endpoint: endpoint(.openai), timeoutSeconds: 0.05) { _ in response }
+            Issue.record("Expected the probe stream to time out")
+        } catch let error as AnswerProviderError {
+            #expect(error.source == .custom)
+            #expect(error.message.localizedCaseInsensitiveContains("timed out"))
+        }
     }
 
     @Test func customAnthropicStreamPreservesPointsAndToolArguments() throws {

@@ -206,7 +206,7 @@ struct AnswerKeyTakePolisher: TakePolisher {
     let credentials: ProviderCredentials
 
     /// The keys that can polish, in the order they are tried; the fast ones first.
-    static let sourcesInOrder: [AnswerSource] = [.groq, .gemini, .mistral, .openRouter, .xai, .deepseek, .openCode]
+    static let sourcesInOrder: [AnswerSource] = [.groq, .gemini, .mistral, .openRouter, .xai, .deepseek, .openCode, .custom]
 
     /// The model asked to tidy a take, where it differs from the answer model.
     static func polishModel(for source: AnswerSource) -> String? {
@@ -218,9 +218,10 @@ struct AnswerKeyTakePolisher: TakePolisher {
         }
     }
 
-    /// The first source with a key, nil without any.
+    /// The first configured source that can polish, nil without any.
     static func firstAvailable(credentials: ProviderCredentials) -> AnswerKeyTakePolisher? {
-        sourcesInOrder.first { credentials.key(for: $0) != nil }.map { AnswerKeyTakePolisher(source: $0, credentials: credentials) }
+        sourcesInOrder.first { $0 == .custom ? credentials.customEndpoint != nil : credentials.key(for: $0) != nil }
+            .map { AnswerKeyTakePolisher(source: $0, credentials: credentials) }
     }
 
     var displayName: String { "\(source.shortName) (your key)" }

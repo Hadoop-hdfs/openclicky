@@ -320,11 +320,25 @@ class ClaudeAPI {
     /// and Opus 5 take `between_tools`; Haiku and the 4.x models would refuse it).
     nonisolated static func anthropicRequestBody(model: String, systemPrompt: String, messages: [[String: Any]], tools: [[String: Any]],
                                      options: AnswerRequestOptions) -> [String: Any] {
+        var cachedMessages = messages
+        if cachedMessages.count > 1 {
+            let historyIndex = cachedMessages.count - 2
+            var historyMessage = cachedMessages[historyIndex]
+            if let content = historyMessage["content"] as? [[String: Any]], !content.isEmpty {
+                var cachedContent = content
+                cachedContent[cachedContent.count - 1]["cache_control"] = ["type": "ephemeral"]
+                historyMessage["content"] = cachedContent
+                cachedMessages[historyIndex] = historyMessage
+            } else if let text = historyMessage["content"] as? String {
+                historyMessage["content"] = [["type": "text", "text": text, "cache_control": ["type": "ephemeral"]]]
+                cachedMessages[historyIndex] = historyMessage
+            }
+        }
         var body: [String: Any] = [
             "model": model,
             "max_tokens": options.maxTokens,
             "stream": true,
-            "messages": messages
+            "messages": cachedMessages
         ]
         if !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             body["system"] = [["type": "text", "text": systemPrompt, "cache_control": ["type": "ephemeral"]]]

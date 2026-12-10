@@ -13,18 +13,26 @@
 
 import Foundation
 
-/// How long an account piece may take before the local voice speaks instead.
+/// How long account audio may take before local speech starts.
 enum AccountVoiceDeadline {
-    /// The first piece is what the person waits for in silence after "thinking…". Fetched whole, it
-    /// takes about 2 s from India to the US server (measured 2026-12-03); 2.5 s was too close.
     static let firstPieceSeconds: TimeInterval = 4
-    /// Later pieces are fetched while earlier ones play, so they have room before anyone hears a gap.
     static let laterPieceSeconds: TimeInterval = 6
 
     static func seconds(forPieceNumber pieceNumber: Int) -> TimeInterval {
         pieceNumber == 0 ? firstPieceSeconds : laterPieceSeconds
     }
 }
+
+/// Cloud providers download complete audio files, so their requests need more time than account audio.
+enum CloudVoiceDeadline {
+    static let firstPieceSeconds: TimeInterval = 12
+    static let laterPieceSeconds: TimeInterval = 15
+
+    static func seconds(forPieceNumber pieceNumber: Int) -> TimeInterval {
+        pieceNumber == 0 ? firstPieceSeconds : laterPieceSeconds
+    }
+}
+
 
 /// Troubled answers in a row, and the rest they earn the account voice.
 struct AccountVoiceRestRule {
@@ -96,6 +104,7 @@ final class AnswerVoiceSession {
     private let deadlineSeconds: (Int) -> TimeInterval
     private let onFirstAccountAudio: (TimeInterval) -> Void
     private let onAccountTrouble: (AccountTrouble) -> Void
+    private let onCloudTrouble: (AccountTrouble) -> Void
     private let onAnswerOnTime: () -> Void
     private let onTroubledAnswer: () -> Void
 
@@ -104,25 +113,28 @@ final class AnswerVoiceSession {
     /// account voice, is spoken by the fallback so the voice changes only once.
     private(set) var hasFallenBack = false
 
-    /// `fetchAccountAudio` is only used when `speaksWithAccountVoice`; otherwise every piece goes to
-    /// `fetchFallbackAudio`, which is then simply the voice that speaks.
+    /// The primary fetch is the account or selected cloud voice; the fallback fetch is local speech.
     private let usesCloudDeadline: Bool
     init(speaksWithAccountVoice: Bool,
          usesCloudDeadline: Bool = false,
          fetchAccountAudio: @escaping (String) async throws -> SpokenAudio,
          fetchFallbackAudio: @escaping (String) async throws -> SpokenAudio,
-         deadlineSeconds: @escaping (Int) -> TimeInterval = AccountVoiceDeadline.seconds(forPieceNumber:),
+         deadlineSeconds: ((Int) -> TimeInterval)? = nil,
          onFirstAccountAudio: @escaping (TimeInterval) -> Void = { _ in },
          onAccountTrouble: @escaping (AccountTrouble) -> Void = { _ in },
+         onCloudTrouble: @escaping (AccountTrouble) -> Void = { _ in },
          onAnswerOnTime: @escaping () -> Void = {},
          onTroubledAnswer: @escaping () -> Void = {}) {
         self.speaksWithAccountVoice = speaksWithAccountVoice
         self.usesCloudDeadline = usesCloudDeadline || speaksWithAccountVoice
         self.fetchAccountAudio = fetchAccountAudio
         self.fetchFallbackAudio = fetchFallbackAudio
-        self.deadlineSeconds = deadlineSeconds
+        self.deadlineSeconds = deadlineSeconds ?? (usesCloudDeadline && !speaksWithAccountVoice
+            ? CloudVoiceDeadline.seconds(forPieceNumber:)
+            : AccountVoiceDeadline.seconds(forPieceNumber:))
         self.onFirstAccountAudio = onFirstAccountAudio
         self.onAccountTrouble = onAccountTrouble
+        self.onCloudTrouble = onCloudTrouble
         self.onAnswerOnTime = onAnswerOnTime
         self.onTroubledAnswer = onTroubledAnswer
     }
@@ -169,6 +181,8 @@ final class AnswerVoiceSession {
         if speaksWithAccountVoice {
             onAccountTrouble(trouble)
             onTroubledAnswer()
+        } else {
+            onCloudTrouble(trouble)
         }
     }
 

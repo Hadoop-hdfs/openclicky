@@ -2,10 +2,8 @@
 //  SettingsClickyPage.swift
 //  OpenClicky
 //
-//  Settings → Clicky's rows: who answers (the source and the Claude model), when the pointer
-//  shows (one picker), agent mode with its workspace, and the voice: the language Clicky speaks
-//  and listens in, who speaks the answers, fast voice with hands-free, and which inbox email
-//  requests use. Voice was a page of its own; it is now Clicky's first group (SettingsLayout).
+//  Settings → Clicky: pointer behavior, quick follow-ups, agent mode and workspace.
+//  Voice synthesis and model/API settings live on their own sidebar pages.
 //
 
 import AppKit
@@ -149,15 +147,67 @@ extension SettingsCatalog {
                            "声音", "语音", "朗读", "离线", "本机", "免费"],
                 view: AnyView(SpeechVoiceRows(openKeysPage: { [companionManager] in companionManager.showSettings(.account) }))),
             SettingsItem(
-                id: "clicky.doubaoTTS",
-                title: L.t("Doubao TTS 2.0"), detail: L.t("Configure Doubao TTS 2.0 and test its voice."),
-                keywords: ["doubao", "bytedance", "tts", "speaker", "豆包", "语音"],
-                view: AnyView(ExpressiveTTSSettingsRows(kind: .doubao))),
+                id: "clicky.doubaoTTS.apiKey", title: L.t("Doubao API Key"), detail: L.t("The API key used to authenticate Doubao speech requests."),
+                keywords: ["doubao", "api key", "secret", "豆包", "密钥"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .doubao, field: .apiKey))),
             SettingsItem(
-                id: "clicky.customOpenAITTS",
-                title: L.t("Custom OpenAI TTS"), detail: L.t("Configure a custom OpenAI-compatible speech endpoint."),
-                keywords: ["custom tts", "openai", "speech", "endpoint", "语音", "自定义"],
-                view: AnyView(ExpressiveTTSSettingsRows(kind: .customOpenAI))),
+                id: "clicky.doubaoTTS.speaker", title: L.t("Voice ID"), detail: L.t("The Doubao TTS 3.0 voice_type identifier."),
+                keywords: ["doubao", "speaker", "voice", "voice_type", "豆包", "音色", "说话人", "语音"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .doubao, field: .speaker))),
+            SettingsItem(
+                id: "clicky.doubaoTTS.languageCode", title: L.t("Speech language"), detail: L.t("Explicitly select Chinese or a dialect for more natural pronunciation."),
+                keywords: ["doubao", "language", "dialect", "chinese", "豆包", "语种", "中文", "方言"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .doubao, field: .languageCode))),
+            SettingsItem(
+                id: "clicky.doubaoTTS.speed", title: L.t("Doubao speed"), detail: L.t("Adjust Doubao speech speed from 0.5× to 2×."),
+                keywords: ["doubao", "speed", "rate", "豆包", "语速"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .doubao, field: .speed))),
+            SettingsItem(
+                id: "clicky.doubaoTTS.resourceID", title: L.t("Model ID (optional)"), detail: L.t("The Doubao speech model, usually doubao-seed-tts-3.0."),
+                keywords: ["doubao", "resource", "model", "豆包", "模型"],
+                isAdvanced: true,
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .doubao, field: .resourceID))),
+            SettingsItem(
+                id: "clicky.doubaoTTS.endpointURL", title: L.t("Endpoint URL (optional)"), detail: L.t("Override the default Doubao 3.0 speech endpoint."),
+                keywords: ["doubao", "endpoint", "url", "豆包", "接口地址"],
+                isAdvanced: true,
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .doubao, field: .endpointURL))),
+            SettingsItem(
+                id: "clicky.doubaoTTS.testVoice", title: L.t("Test Doubao voice"), detail: L.t("Generate and play a short sample with these settings."),
+                keywords: ["doubao", "test", "preview", "豆包", "测试", "试听"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .doubao, field: .testVoice))),
+            SettingsItem(
+                id: "clicky.doubaoTTS.footer", title: L.t("Doubao TTS note"), detail: L.t("Doubao sends speech requests to ByteDance with your own API key."),
+                keywords: ["doubao", "bytedance", "豆包", "字节跳动"], chrome: .footer,
+                view: AnyView(SettingsFootnote(text: L.t("Doubao sends speech requests to ByteDance with your own API key.")))),
+            SettingsItem(
+                id: "clicky.customOpenAITTS.baseURL", title: L.t("Speech base URL"), detail: L.t("The OpenAI-compatible speech API base address."),
+                keywords: ["custom tts", "openai", "base url", "endpoint", "自定义", "基础 URL"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .customOpenAI, field: .baseURL))),
+            SettingsItem(
+                id: "clicky.customOpenAITTS.apiKey", title: L.t("Speech API Key (optional)"), detail: L.t("Leave blank when the custom speech endpoint needs no key."),
+                keywords: ["custom tts", "openai", "api key", "自定义", "密钥"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .customOpenAI, field: .apiKey))),
+            SettingsItem(
+                id: "clicky.customOpenAITTS.model", title: L.t("Speech model"), detail: L.t("The model name expected by the speech endpoint."),
+                keywords: ["custom tts", "openai", "model", "自定义", "模型"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .customOpenAI, field: .model))),
+            SettingsItem(
+                id: "clicky.customOpenAITTS.voice", title: L.t("Speech voice"), detail: L.t("The voice name expected by the speech model."),
+                keywords: ["custom tts", "openai", "voice", "自定义", "声音", "语音"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .customOpenAI, field: .voice))),
+            SettingsItem(
+                id: "clicky.customOpenAITTS.speed", title: L.t("Custom TTS speed"), detail: L.t("Adjust custom speech speed from 0.25× to 4×."),
+                keywords: ["custom tts", "openai", "speed", "rate", "自定义", "语速"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .customOpenAI, field: .speed))),
+            SettingsItem(
+                id: "clicky.customOpenAITTS.testVoice", title: L.t("Test custom voice"), detail: L.t("Generate and play a short sample with these settings."),
+                keywords: ["custom tts", "openai", "test", "preview", "自定义", "测试", "试听"],
+                view: AnyView(ExpressiveTTSSettingsRows(kind: .customOpenAI, field: .testVoice))),
+            SettingsItem(
+                id: "clicky.customOpenAITTS.footer", title: L.t("Custom speech note"), detail: L.t("Custom OpenAI TTS sends audio directly to the endpoint you configure."),
+                keywords: ["custom tts", "endpoint", "自定义", "接口"], chrome: .footer,
+                view: AnyView(SettingsFootnote(text: L.t("Custom OpenAI TTS sends audio directly to the endpoint you configure.")))),
         ]
         // Fast voice runs on OpenAI Realtime or Gemini Live, which need an own OpenAI or Gemini key;
         // without one its switch would do nothing, so the row shows the way to a key instead.
@@ -578,7 +628,7 @@ private struct SpeechVoiceRows: View {
         let vendors = dictationSettings.region.offersIndianOptions
             ? "OpenAI, ElevenLabs, Gemini, Google Cloud, Amazon Polly or Sarvam"
             : "OpenAI, ElevenLabs, Gemini, Google Cloud or Amazon Polly"
-        return L.f("Add an {0} key under Keys & Account, and its voice shows up here.", vendors)
+        return L.f("Add an {0} key under Keys & Account; tune Doubao and custom speech under Voice synthesis.", vendors)
     }
 
     /// Who speaks now and what it costs, for the picked choice.
@@ -587,6 +637,7 @@ private struct SpeechVoiceRows: View {
         if picked != .automatic && picked != speaking {
             switch picked {
             case .kokoro: return L.t("this Mac’s voice until Kokoro is downloaded.")
+            case .doubao, .customOpenAI: return L.f("this Mac’s voice: configure {0} under Voice synthesis.", picked.title)
             default: return L.f("this Mac’s voice: {0} needs its key under Keys & Account.", picked.title)
             }
         }
@@ -597,8 +648,8 @@ private struct SpeechVoiceRows: View {
         case .gemini: return L.t("Google Gemini, on your own key.")
         case .polly: return L.t("Amazon Polly, on your own key.")
         case .sarvam: return L.t("Sarvam, on your own key.")
-        case .doubao: return L.t("Doubao TTS 2.0, on your own key.")
-        case .customOpenAI: return L.t("Custom OpenAI TTS, on your own endpoint.")
+        case .doubao: return L.t("Doubao TTS 3.0, configured under Voice synthesis.")
+        case .customOpenAI: return L.t("Custom OpenAI TTS, configured under Voice synthesis.")
         case .kokoro: return L.t("Kokoro, on this Mac. Free, offline, nothing counted.")
         case .mac, .automatic: return L.t("this Mac’s voice. Free, offline, nothing counted.")
         case .account: return freeVoiceSentence
@@ -837,6 +888,13 @@ private struct AgentWorkspaceRow: View {
 
 private struct CursorIdleColorRow: View {
     @ObservedObject var settings: DictationSettings
+    @State private var typedHex: String
+    @FocusState private var isHexFocused: Bool
+
+    init(settings: DictationSettings) {
+        self.settings = settings
+        _typedHex = State(initialValue: settings.cursorIdleColorHex)
+    }
 
     private var choice: CursorIdleColorPreset {
         CursorIdleColorPreset(rawValue: settings.cursorIdleColorChoice) ?? .custom
@@ -844,10 +902,13 @@ private struct CursorIdleColorRow: View {
 
     var body: some View {
         SettingsRow(title: L.t("Idle cursor color"), detail: L.t("The cursor colour when Clicky is idle.")) {
-            VStack(alignment: .trailing, spacing: 6) {
+            HStack(spacing: 8) {
                 Picker("", selection: Binding(get: { choice }, set: { selected in
                     settings.cursorIdleColorChoice = selected.rawValue
-                    if let hex = selected.hex { settings.cursorIdleColorHex = hex }
+                    if let hex = selected.hex {
+                        settings.cursorIdleColorHex = hex
+                        typedHex = hex
+                    }
                 })) {
                     ForEach(CursorIdleColorPreset.allCases) { preset in
                         HStack(spacing: 6) {
@@ -861,12 +922,31 @@ private struct CursorIdleColorRow: View {
                 .fixedSize()
                 .pointerCursor()
                 if choice == .custom {
-                    TextField(L.t("Hex color"), text: $settings.cursorIdleColorHex)
+                    TextField("", text: $typedHex, prompt: Text(L.t("Hex color")))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 112)
+                        .focused($isHexFocused)
+                        .onChange(of: typedHex) { _, value in commitHex(value, restoreWhenInvalid: false) }
+                        .onSubmit { commitHex(typedHex, restoreWhenInvalid: true) }
+                        .pointerCursor()
                         .accessibilityLabel(L.t("Hex color"))
                 }
             }
         }
+        .onChange(of: settings.cursorIdleColorHex) { _, value in
+            if !isHexFocused { typedHex = value }
+        }
+    }
+
+    private func commitHex(_ input: String, restoreWhenInvalid: Bool) {
+        let digits = input.hasPrefix("#") ? String(input.dropFirst()) : input
+        guard (digits.count == 3 || digits.count == 6), digits.allSatisfy(\.isHexDigit) else {
+            if restoreWhenInvalid { typedHex = settings.cursorIdleColorHex }
+            return
+        }
+        let normalized = CursorAppearanceResolver.validHexOrFallback(input)
+        settings.cursorIdleColorChoice = CursorIdleColorPreset.custom.rawValue
+        if settings.cursorIdleColorHex != normalized { settings.cursorIdleColorHex = normalized }
     }
 }

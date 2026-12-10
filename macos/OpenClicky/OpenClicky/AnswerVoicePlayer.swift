@@ -90,8 +90,23 @@ final class AnswerVoicePlayer {
                     AppLog.append("voice: account piece \(pieceNumber + 1) failed (\((error as NSError).code)); \(fallbackVoice.rawValue) speaks the rest")
                 }
             },
-            onAnswerOnTime: { AccountVoiceRest.recordAnswerOnTime() },
-            onTroubledAnswer: { AccountVoiceRest.recordTroubledAnswer() }
+            onCloudTrouble: { trouble in
+                switch trouble {
+                case .tooSlow(let pieceNumber, let seconds):
+                    let message = String(format: "timeout after %.1f s", seconds)
+                    AppLog.append("voice: \(voice.rawValue) piece \(pieceNumber + 1) \(message); \(fallbackVoice.rawValue) speaks the rest")
+                    ClickyAnalytics.trackTTSError(error: "\(voice.rawValue): \(message)")
+                case .failed(let pieceNumber, let error):
+                    let status: String
+                    if let cloudError = error as? CloudVoiceError,
+                       case .refused(_, let code, _) = cloudError { status = " status \(code)" }
+                    else { status = "" }
+                    AppLog.append("voice: \(voice.rawValue) piece \(pieceNumber + 1) failed\(status): \(error.localizedDescription); \(fallbackVoice.rawValue) speaks the rest")
+                    ClickyAnalytics.trackTTSError(error: "\(voice.rawValue): \(error.localizedDescription)")
+                }
+            },
+            onAnswerOnTime: { if speaksWithAccountVoice { AccountVoiceRest.recordAnswerOnTime() } },
+            onTroubledAnswer: { if speaksWithAccountVoice { AccountVoiceRest.recordTroubledAnswer() } }
         )
     }
 

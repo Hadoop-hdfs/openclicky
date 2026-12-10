@@ -23,13 +23,15 @@ nonisolated enum CustomEndpointProtocol: String, CaseIterable, Identifiable, Sen
         while path.hasSuffix("/") { path.removeLast() }
         switch self {
         case .openai:
-            if !path.hasSuffix("/chat/completions") { path += "/chat/completions" }
+            if !path.lowercased().hasSuffix("/chat/completions") {
+                path += path.isEmpty ? "/v1/chat/completions" : "/chat/completions"
+            }
         case .anthropic:
-            if !path.hasSuffix("/messages") {
-                path += path.hasSuffix("/v1") ? "/messages" : "/v1/messages"
+            if !path.lowercased().hasSuffix("/messages") {
+                path += path.isEmpty ? "/v1/messages" : "/messages"
             }
         case .gemini:
-            if !path.hasSuffix("/v1beta") { path += "/v1beta" }
+            if !path.lowercased().hasSuffix("/v1beta") { path += "/v1beta" }
             let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#%"))
             guard let encodedModel = model.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
             path += "/models/" + encodedModel + ":streamGenerateContent"
@@ -48,6 +50,13 @@ nonisolated struct CustomEndpointConfiguration: Equatable, Sendable {
     let baseURL: URL
     let apiKey: String
     let model: String
+
+    init(protocolKind: CustomEndpointProtocol, baseURL: URL, apiKey: String, model: String) {
+        self.protocolKind = protocolKind
+        self.baseURL = baseURL
+        self.apiKey = apiKey
+        self.model = model
+    }
 
     init?(settings: OpenClickyShellSettings) {
         guard let protocolKind = CustomEndpointProtocol(rawValue: settings.customEndpointProtocol ?? "openai") else { return nil }
@@ -186,61 +195,74 @@ nonisolated struct CustomAnthropicStreamAccumulator {
 
 nonisolated enum CustomEndpointProbe {
     struct Result: Sendable, Equatable {
-        /// Time to the first visible text token. Nil when the one-token budget yields no text.
+        /// Time to the first visible text token. Nil when the 16-token budget yields no text.
         let ttftSeconds: TimeInterval?
         /// Time from sending the request until the minimal response finishes.
         let rttSeconds: TimeInterval
     }
 
     static func run(endpoint: CustomEndpointConfiguration,
-                    transport: AnswerHTTPTransport = AnswerHTTPTransports.urlSession) async throws -> Result {
-        let question = AnswerRequest(images: [], systemPrompt: "", history: [], userPrompt: "hi", tools: [], maxTokens: 1)
+                    transport: @escaping AnswerHTTPTransport = AnswerHTTPTransports.urlSession,
+                    timeoutSeconds: TimeInterval = 20) async throws -> Result {
+        let question = AnswerRequest(images: [], systemPrompt: "", history: [], userPrompt: "hi", tools: [], maxTokens: 16)
         var request = try endpoint.makeURLRequest(question)
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeoutSeconds
         let started = ProcessInfo.processInfo.systemUptime
-        let response = try await transport(request)
-        guard (200...299).contains(response.statusCode) else {
-            var body = ""
-            for try await line in response.bodyLines {
-                body += String(line.prefix(max(0, 512 - body.count)))
-                if body.count >= 512 { break }
-                body += "\n"
-            }
-            throw AnswerProviderError(source: .custom, status: response.statusCode,
-                                      message: L.f("HTTP {0} · {1}", response.statusCode, String(body.prefix(512))))
-        }
-        var firstToken: TimeInterval?
-        var openAI = OpenAIChatStreamAccumulator()
-        var gemini = GeminiStreamAccumulator()
-        var anthropic = CustomAnthropicStreamAccumulator()
-        var didFinish = false
-        for try await line in response.bodyLines {
-            try Task.checkCancellation()
-            var hasText = false
-            var finished = false
-            switch endpoint.protocolKind {
-            case .openai:
-                switch try openAI.consume(line: line) {
-                case .textChunk(let text): hasText = !text.isEmpty
-                case .streamFinished: finished = true
-                case .nothingToShow: break
+        return try await withThrowingTaskGroup(of: Result.self) { group in
+            group.addTask {
+                let response = try await transport(request)
+                guard (200...299).contains(response.statusCode) else {
+                    var body = ""
+                    for try await line in response.bodyLines {
+                        body += String(line.prefix(max(0, 512 - body.count)))
+                        if body.count >= 512 { break }
+                        body += "\n"
+                    }
+                    throw AnswerProviderError(source: .custom, status: response.statusCode,
+                                              message: L.f("HTTP {0} · {1}", response.statusCode, String(body.prefix(512))))
                 }
-            case .gemini:
-                hasText = try gemini.consume(line: line).contains { !$0.isEmpty }
-                finished = gemini.finishReason != nil
-            case .anthropic:
-                hasText = try anthropic.consume(line: line) != nil
-                finished = anthropic.isFinished
+                var firstToken: TimeInterval?
+                var openAI = OpenAIChatStreamAccumulator()
+                var gemini = GeminiStreamAccumulator()
+                var anthropic = CustomAnthropicStreamAccumulator()
+                var didFinish = false
+                for try await line in response.bodyLines {
+                    try Task.checkCancellation()
+                    var hasText = false
+                    var finished = false
+                    switch endpoint.protocolKind {
+                    case .openai:
+                        switch try openAI.consume(line: line) {
+                        case .textChunk(let text): hasText = !text.isEmpty
+                        case .streamFinished: finished = true
+                        case .nothingToShow: break
+                        }
+                    case .gemini:
+                        hasText = try gemini.consume(line: line).contains { !$0.isEmpty }
+                        finished = gemini.finishReason != nil
+                    case .anthropic:
+                        hasText = try anthropic.consume(line: line) != nil
+                        finished = anthropic.isFinished
+                    }
+                    if firstToken == nil, hasText { firstToken = ProcessInfo.processInfo.systemUptime - started }
+                    if finished {
+                        didFinish = true
+                        break
+                    }
+                }
+                guard firstToken != nil || didFinish else {
+                    throw AnswerProviderError(source: .custom, status: response.statusCode,
+                                              message: L.t("The endpoint returned no streaming answer."))
+                }
+                return Result(ttftSeconds: firstToken, rttSeconds: ProcessInfo.processInfo.systemUptime - started)
             }
-            if firstToken == nil, hasText { firstToken = ProcessInfo.processInfo.systemUptime - started }
-            if finished {
-                didFinish = true
-                break
+            group.addTask {
+                try await Task.sleep(for: .seconds(timeoutSeconds))
+                throw AnswerProviderError(source: .custom, status: 0, message: L.t("The endpoint probe timed out."))
             }
+            guard let result = try await group.next() else { throw CancellationError() }
+            group.cancelAll()
+            return result
         }
-        guard firstToken != nil || didFinish else {
-            throw AnswerProviderError(source: .custom, status: response.statusCode, message: L.t("The endpoint returned no streaming answer."))
-        }
-        return Result(ttftSeconds: firstToken, rttSeconds: ProcessInfo.processInfo.systemUptime - started)
     }
 }

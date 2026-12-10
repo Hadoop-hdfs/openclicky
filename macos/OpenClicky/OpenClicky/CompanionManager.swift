@@ -230,6 +230,7 @@ final class CompanionManager: ObservableObject {
     private var realtimeLevelCancellable: AnyCancellable?
     private var didGreetRealtime = false
     private var didConfigureRealtimeCallbacks = false
+    private var lastRealtimeCredentialFingerprint = OpenClickyConfiguration.credentialFingerprint(of: OpenClickyConfiguration.settings)
 
     private var usesRealtimeVoice: Bool { isRealtimeVoiceEnabled && OpenClickyConfiguration.isConfigured && AccountCapabilities.current().usesRealtime }
 
@@ -926,7 +927,10 @@ final class CompanionManager: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                AppLog.append("shell.json credentials changed; reconnecting realtime")
+                let fingerprint = OpenClickyConfiguration.credentialFingerprint(of: OpenClickyConfiguration.settings)
+                guard fingerprint != self.lastRealtimeCredentialFingerprint else { return }
+                self.lastRealtimeCredentialFingerprint = fingerprint
+                AppLog.append("realtime credentials changed; reconnecting session")
                 self.applyHearingForAccount()
                 if self.usesRealtimeVoice { self.warmUpRealtimeVoice() }
                 // A key added or removed can move hands-free between fast voice and the standard lane.
@@ -2112,7 +2116,8 @@ final class CompanionManager: ObservableObject {
                 let dynamicContext = AskPromptAssembler.dynamicContextSuffix(pluginLines: Self.pluginPromptLines(),
                     writeInPlaceLine: writeInPlaceLine, skillsBlock: talkSkillsBlock(), ocrContext: ocrContext)
                 let systemPrompt = AskPromptAssembler.staticSystemPrompt(settings: promptSettings,
-                    soulText: SoulPersonaLoader.load(path: promptSettings.soulMarkdownPath), toolsOffered: !askTools.isEmpty)
+                    soulText: SoulPersonaLoader.load(path: promptSettings.soulMarkdownPath), toolsOffered: !tools.isEmpty,
+                    allowPointing: sendScreenshots)
                 // The answer is spoken while it is still being written: each finished sentence goes to
                 // the voice, and the pointer moves when the voice starts (the prompt puts the tag first).
                 let answerSpeaker = makeAnswerSpeaker(
@@ -2128,7 +2133,7 @@ final class CompanionManager: ObservableObject {
                 activeAnswerPlayback = answerPlayback
                 let askStartedAt = Date()
                 answeringSourceName = ProviderRouter.route(for: .claude, credentials: ProviderRouter.currentCredentials()).answeringSource?.shortName
-                AppLog.append("ask: sending to claude (\(screenCaptures.count) screen(s))")
+                AppLog.append("ask: sending to claude (\(sendScreenshots ? screenCaptures.count : 0) screen(s))")
 
                 let fullResponseText: String
                 let toolCalls: [ClaudeToolCall]
@@ -2138,7 +2143,8 @@ final class CompanionManager: ObservableObject {
                         systemPrompt: systemPrompt,
                         conversationHistory: historyForAPI,
                         userPrompt: Self.askUserPrompt(transcript: transcript, writingTarget: writingTarget, pointer: pointer,
-                            isRepeatedQuestion: isRepeatedQuestion, dynamicContext: dynamicContext, limits: limits),
+                            isRepeatedQuestion: isRepeatedQuestion, dynamicContext: dynamicContext, limits: limits,
+                            allowPointing: sendScreenshots),
                         tools: askTools,
                         options: AnswerRequestOptions(maxTokens: limits.maxOutputTokens),
                         onTextChunk: { accumulatedAnswer in
@@ -2559,7 +2565,8 @@ final class CompanionManager: ObservableObject {
         pointer: PointerInCapture? = nil,
         isRepeatedQuestion: Bool = false,
         dynamicContext: String = "",
-        limits: AskLimits = AskLimits(settings: OpenClickyConfiguration.settings)
+        limits: AskLimits = AskLimits(settings: OpenClickyConfiguration.settings),
+        allowPointing: Bool = true
     ) -> String {
         var contextLines: [String] = []
         if let writingTarget {
@@ -2567,7 +2574,7 @@ final class CompanionManager: ObservableObject {
         } else if let selection = SelectedTextReader.currentSelection() {
             contextLines.append(SelectedTextReader.contextLine(for: selection))
         }
-        if let pointer { contextLines.append(pointer.promptLine) }
+        if allowPointing, let pointer { contextLines.append(pointer.promptLine) }
         if isRepeatedQuestion { contextLines.append(RepeatedQuestion.promptLine) }
         let userInput = contextLines.isEmpty ? transcript : transcript + "\n\n" + contextLines.map { "[" + $0 + "]" }.joined(separator: "\n")
         let boundedInput = limits.truncate(userInput)

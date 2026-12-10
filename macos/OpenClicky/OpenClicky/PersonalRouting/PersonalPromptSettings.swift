@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct SoulPersonaSettingsRow: View {
     @State private var path = OpenClickyConfiguration.settings.soulMarkdownPath ?? ""
     @FocusState private var isFocused: Bool
+    @ObservedObject private var shellSettingsRevision = ShellSettingsRevision.shared
 
     private var detail: String {
         if path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -17,25 +18,32 @@ struct SoulPersonaSettingsRow: View {
     }
 
     var body: some View {
+        let _ = shellSettingsRevision.revision
         SettingsRow(title: L.t("SOUL.md persona"), detail: detail) {
-            VStack(alignment: .trailing, spacing: 8) {
-                TextField(L.t("SOUL.md file path"), text: $path)
+            HStack(spacing: 8) {
+                TextField("", text: $path, prompt: Text(L.t("SOUL.md file path")))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 230)
+                    .frame(width: SettingsLook.Metric.controlWidth)
                     .focused($isFocused)
                     .onSubmit(save)
-                    .onChange(of: isFocused) { _, focused in if !focused { save() } }
-                HStack(spacing: 8) {
-                    Button(L.t("Choose…"), action: chooseFile)
-                        .pointerCursor()
-                    Button(L.t("Clear")) {
-                        path = ""
-                        save()
-                    }
-                    .disabled(path.isEmpty)
-                    .pointerCursor(isEnabled: !path.isEmpty)
+                    .pointerCursor()
+                    .accessibilityLabel(L.t("SOUL.md file path"))
+                Button(L.t("Choose…"), action: chooseFile)
+                    .fixedSize()
+                    .pointerCursor()
+                Button(L.t("Clear")) {
+                    path = ""
+                    save()
                 }
+                .fixedSize()
+                .disabled(path.isEmpty)
+                .pointerCursor(isEnabled: !path.isEmpty)
             }
+        }
+        .onChange(of: isFocused) { _, focused in if !focused { save() } }
+        .onReceive(shellSettingsRevision.$revision) { _ in
+            if !isFocused { path = OpenClickyConfiguration.settings.soulMarkdownPath ?? "" }
         }
         .onDisappear(perform: save)
     }

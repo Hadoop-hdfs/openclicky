@@ -185,30 +185,29 @@ struct BlueCursorView: View {
             stateColorEnabled: dictationSettings.cursorStateColorEnabled
         ))
     }
-    private var cursorColor: Color { Color(hexString: resolvedCursorColorHex) }
     private var agentBadgePosition: CGPoint {
         let marginX: CGFloat = 16
         let marginY: CGFloat = 14
-        let maxX = max(marginX, screenFrame.width - marginX)
+        let badgeHalfWidth = CGFloat("\(agentBadgeCount)".count * 6 + 10) / 2
+        let minX = marginX + badgeHalfWidth
+        let maxX = max(minX, screenFrame.width - marginX - badgeHalfWidth)
         let maxY = max(marginY, screenFrame.height - marginY)
         let rawX = cursorPosition.x + 17 <= maxX ? cursorPosition.x + 17 : cursorPosition.x - 17
         let rawY = cursorPosition.y + 15 <= maxY ? cursorPosition.y + 15 : cursorPosition.y - 15
-        return CGPoint(
-            x: min(max(rawX, marginX), maxX),
-            y: min(max(rawY, marginY), maxY)
-        )
+        return CGPoint(x: min(max(rawX, minX), maxX), y: min(max(rawY, marginY), maxY))
     }
+
     @ViewBuilder
-    private var agentBadge: some View {
-        if buddyIsVisibleOnThisScreen && presenceAllowsPointer && dictationSettings.cursorAgentBadgeEnabled && agentBadgeCount > 0 {
+    private func agentBadge(color: Color) -> some View {
+        if buddyIsVisibleOnThisScreen && dictationSettings.cursorAgentBadgeEnabled && agentBadgeCount > 0 {
             Text("\(agentBadgeCount)")
                 .font(.system(size: 9, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)
-                .background(Capsule().fill(cursorColor.opacity(0.92)))
+                .background(Capsule().fill(color.opacity(0.92)))
                 .overlay(Capsule().stroke(.white.opacity(0.55), lineWidth: 0.7))
-                .shadow(color: cursorColor.opacity(0.5), radius: 4)
+                .shadow(color: color.opacity(0.5), radius: 4)
                 .fixedSize()
                 .opacity(cursorOpacity)
                 .position(agentBadgePosition)
@@ -318,7 +317,8 @@ struct BlueCursorView: View {
     ]
 
     var body: some View {
-        ZStack {
+        let cursorColor = Color(hexString: resolvedCursorColorHex)
+        return ZStack {
             // Nearly transparent background (helps with compositing)
             Color.black.opacity(0.001)
 
@@ -512,7 +512,6 @@ struct BlueCursorView: View {
             ArrivalPulse(token: arrivalToken, reduceMotion: reduceMotion, color: cursorColor)
                 .position(x: cursorPosition.x - 8, y: cursorPosition.y - 12)
                 .allowsHitTesting(false)
-            agentBadge
 
 
             // The Settings tour's "click": the pointer sits 8 pt right and 12 pt below what it points at.
@@ -564,6 +563,7 @@ struct BlueCursorView: View {
                 .animation(Motion.pointerFollow(reduceMotion: reduceMotion), value: cursorPosition)
                 .animation(Motion.swap, value: isSketchingHere)
 
+            agentBadge(color: cursorColor)
         }
         .frame(width: screenFrame.width, height: screenFrame.height)
         .ignoresSafeArea()

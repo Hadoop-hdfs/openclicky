@@ -150,7 +150,10 @@ nonisolated struct GeminiAnswerProvider: AnswerProvider {
         let endpoint = baseURLOverride.flatMap { CustomEndpointProtocol.gemini.endpointURL(baseURL: $0.absoluteString, model: model) }
             ?? (baseURLOverride == nil ? streamGenerateContentURL(model: model) : nil)
         guard let url = endpoint else {
-            throw AnswerProviderError(source: baseURLOverride == nil ? .gemini : .custom, status: 0, message: "\"\(model)\" is not a model name Gemini can be asked for")
+            throw AnswerProviderError(source: baseURLOverride == nil ? .gemini : .custom, status: 0,
+                                      message: baseURLOverride == nil
+                                        ? "\"\(model)\" is not a model name Gemini can be asked for"
+                                        : L.t("Enter a valid HTTP or HTTPS base URL and a model."))
         }
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = "POST"

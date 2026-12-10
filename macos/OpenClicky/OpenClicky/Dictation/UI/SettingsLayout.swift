@@ -2,14 +2,13 @@
 //  SettingsLayout.swift
 //  OpenClicky
 //
-//  Where every setting lives, in one table: six pages in the sidebar (Dictation, Clicky, Island,
-//  Keys & Account, Privacy, General) and the pages they open (The orb, Calendars, Your words,
-//  How it writes). From the Claude Design "OpenClicky settings — redesign mockups" (its
-//  settings-data.js is the same table). The rows themselves are built in the Settings*Page.swift
-//  files and the plugin folders; this file only decides their page, their group and their order.
+//  Where every setting lives, in one table: eight pages in the sidebar, plus the pages they open
+//  from a row (The orb, Calendars, Your words and How it writes). `SettingsLayout` decides each
+//  row's page, section, order and whether it starts folded.
 //
 //  Each page puts what people come for above the fold and folds what is rarely changed into one
-//  group at the bottom ("More"), which opens in place. Search ignores the fold.
+//  group at the bottom. Search ignores the fold.
+//
 //
 
 import Foundation
@@ -29,7 +28,7 @@ enum SettingsLayout {
         let itemIDs: [String]
     }
 
-    static let groups: [Group] = dictationGroups + clickyGroups + islandGroups + accountGroups + privacyGroups + generalGroups
+    static let groups: [Group] = dictationGroups + clickyGroups + voiceGroups + modelGroups + islandGroups + accountGroups + privacyGroups + generalGroups
 
     private static let dictationGroups: [Group] = [
         Group(page: .dictation, title: "", itemIDs: [
@@ -48,19 +47,27 @@ enum SettingsLayout {
     ]
 
     private static let clickyGroups: [Group] = [
-        Group(page: .clicky, title: "", itemIDs: ["keyboard.talk", "clicky.speechVoice", "clicky.language", "clicky.screenLanguage", "clicky.answerSource", "clicky.drawToExplain", "clicky.nextQuestions", "clicky.suggestTasks"]),
-        Group(page: .clicky, title: L.t("Expressive Chinese TTS"), itemIDs: ["clicky.doubaoTTS", "clicky.customOpenAITTS"]),
-        Group(page: .clicky, title: L.t("Hands-free"), itemIDs: [
-            "clicky.fastVoice", "clicky.realtimeProvider", "clicky.fastVoiceNeedsKey", "clicky.alwaysListening",
-        ]),
+        Group(page: .clicky, title: "", itemIDs: ["keyboard.talk", "clicky.screenLanguage", "clicky.drawToExplain", "clicky.nextQuestions", "clicky.suggestTasks"]),
         Group(page: .clicky, title: L.t("Pointer"), itemIDs: ["clicky.pointer", "clicky.cursorIdleColor", "clicky.cursorStateColor", "clicky.cursorAgentBadge"]),
-        Group(page: .clicky, title: L.t("Context & Limits"), itemIDs: [
+        Group(page: .clicky, title: L.t("More"), isAdvanced: true, itemIDs: [
+            "keyboard.type", "keyboard.handsFree", "clicky.onThisMac", "clicky.emailApp", "clicky.emailNeverSent",
+            "clicky.agentMode", "clicky.workspace",
+        ]),
+    ]
+
+    private static let voiceGroups: [Group] = [
+        Group(page: .voiceSynthesis, title: "", itemIDs: ["clicky.speechVoice", "clicky.language", "clicky.fastVoice", "clicky.realtimeProvider", "clicky.fastVoiceNeedsKey", "clicky.alwaysListening"]),
+        Group(page: .voiceSynthesis, title: L.t("Doubao TTS 3.0"), itemIDs: ["clicky.doubaoTTS.apiKey", "clicky.doubaoTTS.speaker", "clicky.doubaoTTS.languageCode", "clicky.doubaoTTS.speed", "clicky.doubaoTTS.testVoice", "clicky.doubaoTTS.footer"]),
+        Group(page: .voiceSynthesis, title: L.t("Custom OpenAI TTS"), itemIDs: ["clicky.customOpenAITTS.*"]),
+        Group(page: .voiceSynthesis, title: L.t("Advanced"), isAdvanced: true, itemIDs: ["clicky.doubaoTTS.resourceID", "clicky.doubaoTTS.endpointURL"]),
+    ]
+
+    private static let modelGroups: [Group] = [
+        Group(page: .modelAndEndpoint, title: "", itemIDs: ["clicky.answerSource", "clicky.model"]),
+        Group(page: .modelAndEndpoint, title: L.t("Custom Endpoint"), itemIDs: ["account.customEndpoint.*"]),
+        Group(page: .modelAndEndpoint, title: L.t("Context & Limits"), itemIDs: [
             "clicky.historyTurns", "clicky.maxOutputTokens", "clicky.maxInputChars",
             "clicky.soulPersona", "clicky.sendScreenshots", "clicky.compactPrompt",
-        ]),
-        Group(page: .clicky, title: L.t("More"), isAdvanced: true, itemIDs: [
-            "keyboard.type", "keyboard.handsFree", "clicky.model", "clicky.onThisMac", "clicky.emailApp", "clicky.emailNeverSent",
-            "plugins.teacher", "clicky.agentMode", "clicky.workspace",
         ]),
     ]
 
@@ -84,7 +91,6 @@ enum SettingsLayout {
     private static let accountGroups: [Group] = [
         Group(page: .account, title: "", itemIDs: ["account.profile", "account.plan", "account.usage.backend"]),
         Group(page: .account, title: L.t("Your keys"), itemIDs: ["account.keys", "account.keysNote"]),
-        Group(page: .account, title: L.t("Custom Endpoint"), itemIDs: ["account.customEndpoint"]),
         Group(page: .account, title: L.t("Plans"), itemIDs: ["account.claudeCodePlan", "account.codexPlan", "account.plansNote"]),
         Group(page: .account, title: L.t("Advanced"), isAdvanced: true, itemIDs: [
             "account.usage.sarvam", "account.backendHost", "account.backendToken",

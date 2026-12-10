@@ -47,7 +47,7 @@ enum SpeechVoiceChoice: String, CaseIterable, Identifiable {
         case .gemini: return "Google Gemini"
         case .polly: return "Amazon Polly"
         case .sarvam: return "Sarvam"
-        case .doubao: return L.t("Doubao TTS 2.0")
+        case .doubao: return L.t("Doubao TTS 3.0")
         case .customOpenAI: return L.t("Custom OpenAI TTS")
         case .kokoro: return "Kokoro (on this Mac)"
         case .mac: return "This Mac"
@@ -80,7 +80,7 @@ enum SpeechVoiceChoice: String, CaseIterable, Identifiable {
         case .polly:
             return AWSCredentials(stored: settings.amazonPollyCredentials) != nil && CloudVoiceRequests.pollyVoice(forLanguage: languageCode) != nil
         case .sarvam: return has(settings.sarvamKey) && SarvamSpeechClient.speechLanguageCode(forReplyLanguage: languageCode) != nil
-        case .doubao: return has(settings.doubaoTtsApiKey) && has(settings.doubaoTtsSpeaker)
+        case .doubao: return has(settings.doubaoTtsApiKey)
         case .customOpenAI: return has(settings.customTtsBaseUrl) && has(settings.customTtsModel) && has(settings.customTtsVoice)
         case .kokoro: return kokoroInstalled && KokoroVoice.speaker(forLanguage: languageCode, picked: nil) != nil
         case .mac: return true
@@ -410,7 +410,7 @@ enum CloudVoiceSpeaker {
             guard let languageCode = SarvamSpeechClient.speechLanguageCode(forReplyLanguage: languageCode) else { throw CloudVoiceError.unreadable("Sarvam") }
             return try await SarvamSpeechClient(key: key(settings.sarvamKey, "Sarvam")).speech(text: text, languageCode: languageCode)
         case .doubao:
-            return try await DoubaoTTSClient.fetchAudio(text: text, config: settings, session: session)
+            return try await DoubaoTTSClient.fetchAudio(text: text, languageCode: languageCode, config: settings, session: session)
         case .customOpenAI:
             return try await CustomOpenAITTSClient.fetchAudio(text: text, config: settings, session: session)
         case .kokoro:

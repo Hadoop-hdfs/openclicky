@@ -5,9 +5,8 @@
 //  Settings → Account: who you are and what it costs. Sign in (or set up a free account with just
 //  an email, in AccountSheet) or sign out; how much of the free allowance is used and what each
 //  engine costs; and the backend host and token from shell.json.
-//  Settings → Keys & Plans: your own provider keys (each one testable) and the plans you already
-//  pay for. They have their own page because the account is optional and keys aren't an account:
-//  "add a key under Account" read like "sign up".
+//  Settings → Keys & Plans: your own provider keys and the plans you already pay for. Keys aren't
+//  an account: "add a key under Account" read like "sign up".
 //
 
 import AppKit
@@ -73,10 +72,25 @@ extension SettingsCatalog {
                 chrome: .footer,
                 view: AnyView(SettingsFootnote(text: L.t("Your keys go straight to that provider, never through OpenClicky, and are used instead of the free credits. Stored in ~/.openclicky/shell.json.")))),
             SettingsItem(
-                id: "account.customEndpoint",
-                title: L.t("Custom Endpoint"), detail: L.t("Use an OpenAI, Anthropic or Gemini compatible endpoint."),
-                keywords: ["custom", "endpoint", "base url", "local", "omlx", "ttft", "rtt", "自定义", "端点", "本地"],
-                view: AnyView(CustomEndpointSettingsRows())),
+                id: "account.customEndpoint.protocol", title: L.t("Protocol"), detail: L.t("Choose the API format used by this endpoint."),
+                keywords: ["custom endpoint", "protocol", "openai", "anthropic", "gemini", "自定义端点", "协议"],
+                view: AnyView(CustomEndpointSettingsRows(field: .protocolKind))),
+            SettingsItem(
+                id: "account.customEndpoint.baseURL", title: L.t("Base URL"), detail: L.t("The base address used for model requests."),
+                keywords: ["custom endpoint", "base url", "endpoint", "local", "自定义端点", "基础 URL"],
+                view: AnyView(CustomEndpointSettingsRows(field: .baseURL))),
+            SettingsItem(
+                id: "account.customEndpoint.apiKey", title: L.t("Model API Key (optional)"), detail: L.t("Leave empty for local endpoints without authentication."),
+                keywords: ["custom endpoint", "api key", "secret", "local", "自定义端点", "密钥"],
+                view: AnyView(CustomEndpointSettingsRows(field: .apiKey))),
+            SettingsItem(
+                id: "account.customEndpoint.model", title: L.t("Endpoint model"), detail: L.t("The model name expected by this endpoint."),
+                keywords: ["custom endpoint", "model", "自定义端点", "模型"],
+                view: AnyView(CustomEndpointSettingsRows(field: .model))),
+            SettingsItem(
+                id: "account.customEndpoint.test", title: L.t("Test Connection"), detail: L.t("Sends a one-token streaming request to measure TTFT and RTT."),
+                keywords: ["custom endpoint", "test", "ttft", "rtt", "connection", "自定义端点", "测试", "连接"],
+                view: AnyView(CustomEndpointSettingsRows(field: .test))),
             SettingsItem(
                 id: "account.claudeCodePlan",
                 title: L.t("Claude Code (your Claude plan)"), detail: L.t("Answer questions through Claude Code, signed in to your Claude plan."),

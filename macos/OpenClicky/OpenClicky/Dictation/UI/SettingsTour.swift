@@ -93,7 +93,7 @@ struct SettingsTourStep {
                          bubble: L.t("your language"), line: .settingsTourLanguage),
         SettingsTourStep(destination: .section(.words), targetID: nil,
                          bubble: L.t("everything you said"), line: .settingsTourWords),
-        SettingsTourStep(destination: .settings(.clicky), targetID: "clicky.speechVoice",
+        SettingsTourStep(destination: .settings(.voiceSynthesis), targetID: "clicky.speechVoice",
                          bubble: L.t("how i sound"), line: .settingsTourVoice),
         SettingsTourStep(destination: .settings(.clicky), targetID: "clicky.pointer",
                          bubble: L.t("when i show up"), line: .settingsTourPointer),

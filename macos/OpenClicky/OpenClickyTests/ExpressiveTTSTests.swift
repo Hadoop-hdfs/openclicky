@@ -12,45 +12,68 @@ struct ExpressiveTTSTests {
     @Test func doubaoRequestUsesV3HeadersAndBody() throws {
         let config = settings {
             $0.doubaoTtsApiKey = "key"
-            $0.doubaoTtsSpeaker = "speaker"
+            $0.doubaoTtsSpeaker = "multi_female_wenrouxiaoya_v3_uranus_bigtts"
             $0.doubaoTtsSpeed = 1.5
         }
         let request = try DoubaoTTSClient.makeURLRequest(text: "你好", config: config)
-        #expect(request.url?.absoluteString == "https://openspeech.bytedance.com/api/v3/tts/unidirectional")
+        #expect(request.url?.absoluteString == "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/multi_female_wenrouxiaoya_v3_uranus_bigtts/streaming")
         #expect(request.httpMethod == "POST")
         #expect(request.value(forHTTPHeaderField: "X-Api-Key") == "key")
-        #expect(request.value(forHTTPHeaderField: "X-Api-Resource-Id") == "seed-tts-2.0")
-        #expect(UUID(uuidString: request.value(forHTTPHeaderField: "X-Api-Request-Id") ?? "") != nil)
+        #expect(UUID(uuidString: request.value(forHTTPHeaderField: "X-Request-Id") ?? "") != nil)
         let bodyData = try #require(request.httpBody)
         let bodyObject = try JSONSerialization.jsonObject(with: bodyData)
         let body = try #require(bodyObject as? [String: Any])
-        let params = try #require(body["req_params"] as? [String: Any])
-        #expect(body["user"] as? [String: String] == ["uid": "openclicky"])
-        #expect(params["speaker"] as? String == "speaker")
-        #expect(params["additions"] as? String == "{\"disable_markdown_filter\":true}")
-        let audio = try #require(params["audio_params"] as? [String: Any])
-        #expect(audio["speech_rate"] as? Int == 50)
+        #expect(body["text"] as? String == "你好")
+        #expect(body["model_id"] as? String == "doubao-seed-tts-3.0")
+        #expect(body["language_code"] as? String == "zh")
+        #expect(body["text_normalization"] as? Bool == true)
+        #expect(body["enable_inline_tag"] as? Bool == false)
+        #expect(body["enable_markdown_filter"] as? Bool == false)
+        let voiceSettings = try #require(body["voice_settings"] as? [String: Any])
+        #expect(voiceSettings["speed"] as? Double == 1.5)
+        let outputFormat = try #require(body["output_format"] as? [String: Any])
+        #expect(outputFormat["format"] as? String == "mp3")
+        #expect(outputFormat["sample_rate"] as? Int == 24_000)
     }
 
-    @Test func doubaoRequestSupportsLegacyAuthentication() throws {
+    @Test func doubaoRequestSupportsDialectAndLegacyModelUpgrade() throws {
         let config = settings {
             $0.doubaoTtsApiKey = "secret"
-            $0.doubaoTtsAppId = "app"
-            $0.doubaoTtsResourceId = "seed-icl-2.0"
-            $0.doubaoTtsSpeaker = "speaker"
+            $0.doubaoTtsResourceId = "seed-tts-2.0"
+            $0.doubaoTtsSpeaker = "speaker_v3"
+            $0.doubaoTtsLanguageCode = "zh-CN-x-sichuan"
             $0.doubaoTtsSpeed = 0.5
         }
-        let request = try DoubaoTTSClient.makeURLRequest(text: "你好", config: config)
-        #expect(request.value(forHTTPHeaderField: "X-Api-App-Id") == "app")
-        #expect(request.value(forHTTPHeaderField: "X-Api-Access-Key") == "secret")
-        #expect(request.value(forHTTPHeaderField: "X-Api-Key") == nil)
-        #expect(request.value(forHTTPHeaderField: "X-Api-Resource-Id") == "seed-icl-2.0")
+        let request = try DoubaoTTSClient.makeURLRequest(text: "你好", languageCode: "en", config: config)
+        #expect(request.url?.absoluteString == "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/speaker_v3/streaming")
+        #expect(request.value(forHTTPHeaderField: "X-Api-Key") == "secret")
         let bodyData = try #require(request.httpBody)
         let bodyObject = try JSONSerialization.jsonObject(with: bodyData)
         let body = try #require(bodyObject as? [String: Any])
-        let params = try #require(body["req_params"] as? [String: Any])
-        let audio = try #require(params["audio_params"] as? [String: Any])
-        #expect(audio["speech_rate"] as? Int == -50)
+        #expect(body["model_id"] as? String == "doubao-seed-tts-3.0")
+        #expect(body["language_code"] as? String == "zh-CN-x-sichuan")
+        let voiceSettings = try #require(body["voice_settings"] as? [String: Any])
+        #expect(voiceSettings["speed"] as? Double == 0.5)
+    }
+
+    @Test func doubaoDecodesTTS3JSONLEventsAndRefusesErrors() throws {
+        let encoded = Data([7, 8, 9]).base64EncodedString()
+        let stream = """
+        {"event":"ready","session_id":"s1"}
+        {"event":"audio","audio":"\(encoded)"}
+        {"event":"final","is_final":true,"reason":"TTS_STREAM_FINAL_REASON_CLOSED"}
+        """
+        #expect(try DoubaoTTSClient.decodeChunkedAudio(from: Data(stream.utf8)) == Data([7, 8, 9]))
+
+        let errorPayload = #"{"event":"error","error":{"type":"authentication_error","code":"unauthorized","message":"Invalid X-Api-Key"}}"#
+        do {
+            _ = try DoubaoTTSClient.decodeChunkedAudio(from: Data(errorPayload.utf8))
+            Issue.record("Expected Doubao 3.0 error")
+        } catch let error as CloudVoiceError {
+            guard case .refused(_, status: 400, message: "Invalid X-Api-Key") = error else {
+                Issue.record("Unexpected error: \(error)"); return
+            }
+        }
     }
 
     @Test func doubaoDecodesChunkLinesAndRefusesErrors() throws {
@@ -69,6 +92,16 @@ struct ExpressiveTTSTests {
         } catch let error as CloudVoiceError {
             guard case .unreadable("Doubao TTS") = error else { Issue.record("Unexpected error: \(error)"); return }
         }
+    }
+
+    @Test func doubaoDecodesSSEAndConcatenatedJSONObjects() throws {
+        let first = Data([1, 2]).base64EncodedString()
+        let second = Data([3, 4]).base64EncodedString()
+        let framed = "data: {\"code\":0,\"data\":\"\(first)\"}\r\ndata: {\"code\":20000000,\"data\":\"\(second)\"}\r\ndata: [DONE]\r\n"
+        #expect(try DoubaoTTSClient.decodeChunkedAudio(from: Data(framed.utf8)) == Data([1, 2, 3, 4]))
+
+        let concatenated = "{\"code\":0,\"data\":\"\(first)\"}{\"code\":0,\"data\":\"\(second)\"}"
+        #expect(try DoubaoTTSClient.decodeChunkedAudio(from: Data(concatenated.utf8)) == Data([1, 2, 3, 4]))
     }
 
     @Test func customOpenAITTSNormalizesURLAndAllowsKeylessRequests() throws {
@@ -114,8 +147,8 @@ struct ExpressiveTTSTests {
         #expect(SpeechVoiceChoice.resolve(settings: config, hasAccount: true, kokoroInstalled: false, languageCode: "zh") == .doubao)
     }
 
-    @Test func doubaoCanSpeakRequiresNonEmptyKeyAndSpeaker() {
-        let missingSpeaker = settings {
+    @Test func doubaoCanSpeakRequiresNonEmptyKeyAndFallsBackToDefaultVoice() throws {
+        let withKeyOnly = settings {
             $0.doubaoTtsApiKey = "key"
             $0.doubaoTtsSpeaker = "   "
         }
@@ -123,8 +156,10 @@ struct ExpressiveTTSTests {
             $0.doubaoTtsApiKey = " "
             $0.doubaoTtsSpeaker = "speaker"
         }
-        #expect(!SpeechVoiceChoice.canSpeak(.doubao, settings: missingSpeaker, hasAccount: false, kokoroInstalled: false, languageCode: "zh"))
+        #expect(SpeechVoiceChoice.canSpeak(.doubao, settings: withKeyOnly, hasAccount: false, kokoroInstalled: false, languageCode: "zh"))
         #expect(!SpeechVoiceChoice.canSpeak(.doubao, settings: missingKey, hasAccount: false, kokoroInstalled: false, languageCode: "zh"))
+        let request = try DoubaoTTSClient.makeURLRequest(text: "你好", config: withKeyOnly)
+        #expect(request.url?.absoluteString == "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/multi_female_wenrouxiaoya_v3_uranus_bigtts/streaming")
     }
 
     @Test func doubaoDecodesCRLFWithTrailingBlankLinesAndMidStreamError() throws {
@@ -156,6 +191,13 @@ struct ExpressiveTTSTests {
         let local: [SpeechVoiceChoice] = [.automatic, .kokoro, .mac]
         for voice in cloud { #expect(voice.usesCloudDeadline, "\(voice) should use cloud deadline") }
         for voice in local { #expect(!voice.usesCloudDeadline, "\(voice) should not use cloud deadline") }
+    }
+
+    @Test func wholeFileCloudDeadlineIsLongerThanAccountDeadline() {
+        #expect(CloudVoiceDeadline.seconds(forPieceNumber: 0) == 12)
+        #expect(CloudVoiceDeadline.seconds(forPieceNumber: 1) == 15)
+        #expect(AccountVoiceDeadline.seconds(forPieceNumber: 0) == 4)
+        #expect(AccountVoiceDeadline.seconds(forPieceNumber: 1) == 6)
     }
 
     @Test @MainActor func ttsTestProbeReturnsAudioDataOnSuccessAndErrorOnFailure() async {
@@ -216,6 +258,7 @@ private final class MockTTSURLProtocol: URLProtocol {
 struct ExpressiveAnswerVoiceFallbackTests {
     @Test func cloudDeadlineFailureFallsBackWithoutAccountRestCallbacks() async throws {
         var accountTroubles = 0
+        var cloudTroubles = 0
         var troubledAnswers = 0
         let session = AnswerVoiceSession(
             speaksWithAccountVoice: false,
@@ -224,6 +267,7 @@ struct ExpressiveAnswerVoiceFallbackTests {
             fetchFallbackAudio: { text in .whole(Data("local:\(text)".utf8)) },
             deadlineSeconds: { _ in 0.05 },
             onAccountTrouble: { _ in accountTroubles += 1 },
+            onCloudTrouble: { _ in cloudTroubles += 1 },
             onTroubledAnswer: { troubledAnswers += 1 }
         )
         let audio = try await session.audio(for: "hello")
@@ -232,9 +276,11 @@ struct ExpressiveAnswerVoiceFallbackTests {
         #expect(session.hasFallenBack)
         #expect(accountTroubles == 0)
         #expect(troubledAnswers == 0)
+        #expect(cloudTroubles == 1)
     }
     @Test func cloudDeadlineTimeoutFallsBackWithoutAccountRestCallbacks() async throws {
         var accountTroubles = 0
+        var cloudTroubles = 0
         var troubledAnswers = 0
         let session = AnswerVoiceSession(
             speaksWithAccountVoice: false,
@@ -246,6 +292,7 @@ struct ExpressiveAnswerVoiceFallbackTests {
             fetchFallbackAudio: { text in .whole(Data("local:\(text)".utf8)) },
             deadlineSeconds: { _ in 0.05 },
             onAccountTrouble: { _ in accountTroubles += 1 },
+            onCloudTrouble: { _ in cloudTroubles += 1 },
             onTroubledAnswer: { troubledAnswers += 1 }
         )
         let audio = try await session.audio(for: "hello")
@@ -254,5 +301,6 @@ struct ExpressiveAnswerVoiceFallbackTests {
         #expect(session.hasFallenBack)
         #expect(accountTroubles == 0)
         #expect(troubledAnswers == 0)
+        #expect(cloudTroubles == 1)
     }
 }

@@ -43,7 +43,7 @@ enum CursorAppearanceResolver {
     ) -> String {
         guard stateColorEnabled else { return idleColorHex }
         switch voiceState {
-        case .listening: return "#FF5A3C"
+        case .listening: return "#2EC4B6"
         case .processing: return "#FFB224"
         case .responding: return "#34C77B"
         case .idle: return isAgentWorking ? "#5B8CFF" : idleColorHex
@@ -58,6 +58,9 @@ enum CursorAppearanceResolver {
     static func validHexOrFallback(_ hexString: String) -> String {
         let trimmed = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
         let digits = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+        if digits.count == 3, digits.allSatisfy(\.isHexDigit) {
+            return "#" + digits.map { String(repeating: String($0).uppercased(), count: 2) }.joined()
+        }
         guard digits.count == 6, digits.allSatisfy(\.isHexDigit) else { return fallbackIdleColorHex }
         return "#" + digits.uppercased()
     }
